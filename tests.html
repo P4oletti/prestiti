@@ -1,0 +1,385 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="UTF-8">
+<title>Test · Gestione Prestiti</title>
+<style>
+body{font:14px/1.5 system-ui,sans-serif;padding:24px;max-width:900px}
+.ok{color:#1d7a46}.ko{color:#b3261e;font-weight:600}
+pre{background:#f4f4f4;padding:6px 10px;white-space:pre-wrap}
+</style>
+</head>
+<body>
+<h1>Test della logica</h1>
+<p>Va aperto tramite un server locale (es. <code>python -m http.server</code>), perché legge <code>index.html</code> ed esegue le sezioni <code>#region core</code> e <code>#region sync</code>.</p>
+<h2 id="summary">…</h2>
+<ol id="out"></ol>
+<script type="module">
+const src = await (await fetch('index.html', { cache: 'no-store' })).text();
+const core = ['core', 'sync'].map(r => src.match(new RegExp(`// #region ${r}[\\s\\S]*?// #endregion ${r}`))[0]).join('\n');
+const C = new Function(core + `
+  return { isoFromParts, parseISO, isValidISO, addDays, daysBetween, weekdayMon0, todayISO, fmtDate,
+           monthGrid, uid, hueFor, effectiveEnd, loanStatus, migrate, layoutLanes, findConflicts,
+           matchesFilter, csvCell, toCSV, MAX_LANES, SCHEMA_VERSION, sameData, mergeData, b64encode, b64decode,
+           deviceLabel, SyncError, createGitHubClient, createSyncEngine };`)();
+
+const results = [];
+const queue = [];
+function test(name, fn) { queue.push([name, fn]); }
+function eq(a, b, msg = '') {
+  const A = JSON.stringify(a), B = JSON.stringify(b);
+  if (A !== B) throw new Error(`${msg}\natteso:   ${B}\nottenuto: ${A}`);
+}
+const ok = (v, msg) => { if (!v) throw new Error(msg || 'atteso vero'); };
+
+// ── Date ──────────────────────────────────────────────────────
+test('isoFromParts gestisce il cambio d\'anno (bug originale 2026-13-01)', () => {
+  eq(C.isoFromParts(2026, 12, 1), '2027-01-01');
+  eq(C.isoFromParts(2027, -1, 31), '2026-12-31');
+  eq(C.isoFromParts(2026, 1, 29), '2026-03-01'); // 29 feb 2026 non esiste
+  eq(C.isoFromParts(2028, 1, 29), '2028-02-29'); // bisestile
+});
+test('isValidISO rifiuta date impossibili', () => {
+  ok(C.isValidISO('2027-02-28'));
+  ok(!C.isValidISO('2027-02-29'));
+  ok(!C.isValidISO('2026-13-01'));
+  ok(!C.isValidISO('2026-00-10'));
+  ok(!C.isValidISO('26-1-1'));
+  ok(!C.isValidISO(null));
+});
+test('addDays e daysBetween attraversano fine anno e ora legale', () => {
+  eq(C.addDays('2026-12-30', 3), '2027-01-02');
+  eq(C.addDays('2027-03-27', 2), '2027-03-29'); // cambio ora legale 28/3/2027
+  eq(C.daysBetween('2026-12-25', '2027-01-06'), 12);
+  eq(C.daysBetween('2027-10-30', '2027-11-01'), 2);
+});
+test('weekdayMon0: lunedì = 0', () => {
+  eq(C.weekdayMon0('2026-12-14'), 0);
+  eq(C.weekdayMon0('2027-01-03'), 6);
+});
+test('fmtDate in formato europeo', () => { eq(C.fmtDate('2027-01-05'), '05/01/2027'); eq(C.fmtDate(null), ''); });
+
+// ── Griglia mensile ───────────────────────────────────────────
+test('dicembre 2026: griglia da lun 30/11 a dom 03/01/2027, tutte date valide', () => {
+  const g = C.monthGrid(2026, 11);
+  eq(g.start, '2026-11-30'); eq(g.end, '2027-01-03');
+  eq(g.days.length, 35);
+  ok(g.days.every(C.isValidISO), 'data non valida in griglia');
+});
+test('gennaio 2027: i giorni di dicembre iniziali sono validi', () => {
+  const g = C.monthGrid(2027, 0);
+  eq(g.start, '2026-12-28');
+  ok(g.days.every(C.isValidISO));
+  eq(g.days.length % 7, 0);
+});
+test('tutti i mesi 2026–2028 hanno griglie da settimane intere che iniziano di lunedì', () => {
+  for (let y = 2026; y <= 2028; y++) for (let m = 0; m < 12; m++) {
+    const g = C.monthGrid(y, m);
+    ok(g.days.length % 7 === 0 && C.weekdayMon0(g.start) === 0, `${y}-${m}`);
+    ok(g.days.includes(g.first) && g.days.includes(g.last), `${y}-${m} limiti`);
+  }
+});
+
+// ── Stato / conflitti ─────────────────────────────────────────
+const L = (id, start, end, equip, extra = {}) => ({ id, user: 'U' + id, start, end, items: equip.map(e => ({ equipId: e, note: '' })), returnedAt: null, ...extra });
+test('loanStatus', () => {
+  const t = '2027-01-10';
+  eq(C.loanStatus(L(1, '2027-01-01', '2027-01-09', ['a']), t), 'overdue');
+  eq(C.loanStatus(L(1, '2027-01-01', '2027-01-10', ['a']), t), 'active');
+  eq(C.loanStatus(L(1, '2027-01-11', '2027-01-12', ['a']), t), 'upcoming');
+  eq(C.loanStatus(L(1, '2027-01-01', '2027-01-09', ['a'], { returnedAt: '2027-01-09' }), t), 'returned');
+});
+test('findConflicts: stesso oggetto, date sovrapposte', () => {
+  const loans = [L('x', '2027-01-01', '2027-01-05', ['a', 'b']), L('y', '2027-01-10', '2027-01-12', ['a'])];
+  const c = C.findConflicts(loans, { id: null, start: '2027-01-05', end: '2027-01-09', items: [{ equipId: 'a' }, { equipId: 'c' }] });
+  eq(c.map(x => [x.loan.id, x.equipId]), [['x', 'a']]);
+});
+test('findConflicts ignora sé stesso (modifica) e i prestiti già resi', () => {
+  const loans = [L('x', '2027-01-01', '2027-01-10', ['a'], { returnedAt: '2027-01-03' })];
+  eq(C.findConflicts(loans, { id: null, start: '2027-01-04', end: '2027-01-06', items: [{ equipId: 'a' }] }).length, 0);
+  eq(C.findConflicts(loans, { id: null, start: '2027-01-03', end: '2027-01-06', items: [{ equipId: 'a' }] }).length, 1);
+  eq(C.findConflicts([L('x', '2027-01-01', '2027-01-10', ['a'])], { id: 'x', start: '2027-01-01', end: '2027-01-10', items: [{ equipId: 'a' }] }).length, 0);
+});
+
+// ── Corsie ────────────────────────────────────────────────────
+test('layoutLanes: niente sovrapposizioni nella stessa corsia, corsie riusate', () => {
+  const loans = [
+    L(1, '2027-01-01', '2027-01-10', ['a']),
+    L(2, '2027-01-03', '2027-01-04', ['a']),
+    L(3, '2027-01-05', '2027-01-06', ['a']),
+    L(4, '2027-01-11', '2027-01-12', ['a']),
+  ];
+  const r = C.layoutLanes(loans, '2026-12-28', '2027-02-07');
+  const lane = Object.fromEntries(r.map(p => [p.loan.id, p.lane]));
+  eq(lane, { 1: 0, 2: 1, 3: 1, 4: 0 });
+});
+test('layoutLanes: ritaglia ai limiti visibili e scarta i prestiti fuori vista', () => {
+  const r = C.layoutLanes([L(1, '2026-12-20', '2027-01-05', ['a']), L(2, '2026-01-01', '2026-01-02', ['a'])], '2026-12-28', '2027-02-07');
+  eq(r.length, 1); eq([r[0].start, r[0].end], ['2026-12-28', '2027-01-05']);
+});
+test('layoutLanes: casuale, mai due prestiti sovrapposti nella stessa corsia', () => {
+  let seed = 7; const rnd = n => (seed = (seed * 16807) % 2147483647) % n;
+  const loans = Array.from({ length: 60 }, (_, i) => {
+    const s = C.addDays('2027-01-01', rnd(40)); return L(i, s, C.addDays(s, rnd(12)), ['a']);
+  });
+  const r = C.layoutLanes(loans, '2026-12-28', '2027-02-07');
+  for (const a of r) for (const b of r)
+    if (a !== b && a.lane === b.lane) ok(a.end < b.start || b.end < a.start, `sovrapposti ${a.loan.id}/${b.loan.id}`);
+});
+
+// ── Migrazione ────────────────────────────────────────────────
+test('migra il formato v0 (un record per oggetto) raggruppando per persona e periodo', () => {
+  const v0 = { equipment: [{ id: 'a', name: 'Mixer', category: 'audio' }, { id: 'b', name: 'Cavo' }],
+    loans: [
+      { id: '1', user: 'Mario', start: '2027-01-02', end: '2027-01-04', equipId: 'a', notes: 'con borsa' },
+      { id: '2', user: 'Mario', start: '2027-01-02', end: '2027-01-04', equipId: 'b' },
+      { id: '3', user: 'Anna', start: '2027-01-02', end: '2027-01-04', equipId: 'b' }] };
+  const d = C.migrate(v0);
+  eq(d.version, 2);
+  eq(d.loans.length, 2);
+  eq(d.loans[0].items, [{ equipId: 'a', note: 'con borsa' }, { equipId: 'b', note: '' }]);
+  eq(d.equipment[1].category, 'Generico');
+});
+test('migra il formato v1 e segna come resi i prestiti già scaduti', () => {
+  const v1 = { equipment: [{ id: 'a', name: 'Mixer', category: 'audio' }],
+    loans: [{ id: '1', user: 'M', start: '2026-11-01', end: '2026-11-03', items: [{ equipId: 'a', note: '' }] },
+            { id: '2', user: 'M', start: '2026-12-10', end: '2026-12-20', items: [{ equipId: 'a', note: '' }] }] };
+  const d = C.migrate(v1, { today: '2026-12-15' });
+  eq(d.loans.map(l => l.returnedAt), ['2026-11-03', null]);
+});
+test('i dati v2 non vengono toccati (nessun reso automatico)', () => {
+  const v2 = { version: 2, equipment: [{ id: 'a', name: 'X', category: 'c', archived: false }],
+    loans: [{ id: '1', user: 'M', start: '2026-11-01', end: '2026-11-03', items: [{ equipId: 'a', note: '' }], returnedAt: null }] };
+  eq(C.migrate(v2, { today: '2026-12-15' }), v2);
+});
+test('migrate ripulisce dati sporchi', () => {
+  const d = C.migrate({ equipment: [{ id: 'a', name: '  ' }, { id: 'a', name: 'dup' }],
+    loans: [
+      { id: '1', user: 'X', start: '2026-13-01', end: '2027-01-01', items: [{ equipId: 'a' }] }, // data impossibile
+      { id: '2', user: 'Y', start: '2027-01-05', end: '2027-01-01', items: [{ equipId: 'a' }, { equipId: 'a' }] }, // invertite + doppione
+      { id: '2', user: 'Z', start: '2027-01-01', end: '2027-01-01', items: [{ equipId: 'ghost' }] }, // id doppio + oggetto sconosciuto
+      { id: '4', user: 'W', start: '2027-01-01', end: '2027-01-01', items: [] }] }); // senza oggetti
+  eq(d.equipment.map(e => [e.id, e.name, e.archived]), [['a', 'Senza nome', false], ['ghost', 'Attrezzatura rimossa', true]]);
+  eq(d.loans.length, 2);
+  eq([d.loans[0].start, d.loans[0].end, d.loans[0].items.length], ['2027-01-01', '2027-01-05', 1]);
+  ok(d.loans[1].id !== '2', 'id duplicato non rigenerato');
+});
+test('migrate rifiuta input non validi e versioni future', () => {
+  for (const bad of [null, [], 'x', 42]) { let threw = false; try { C.migrate(bad); } catch { threw = true; } ok(threw, JSON.stringify(bad)); }
+  let threw = false; try { C.migrate({ version: 99 }); } catch { threw = true; } ok(threw, 'versione futura');
+});
+
+// ── Varie ─────────────────────────────────────────────────────
+test('hueFor è stabile e dipende solo dall\'id', () => { eq(C.hueFor('abc'), C.hueFor('abc')); ok(typeof C.hueFor('x') === 'number'); });
+test('matchesFilter cerca in persona, oggetti, categorie e note', () => {
+  const by = new Map([['a', { name: 'Mixer Yamaha', category: 'audio' }]]);
+  const loan = { user: 'Mario Rossi', items: [{ equipId: 'a', note: 'con alimentatore' }] };
+  ok(C.matchesFilter(loan, 'rossi yamaha', by));
+  ok(C.matchesFilter(loan, 'AUDIO', by));
+  ok(C.matchesFilter(loan, 'alimentatore', by));
+  ok(!C.matchesFilter(loan, 'video', by));
+});
+test('CSV: separatore ;, virgolette, protezione formule', () => {
+  eq(C.csvCell('a;b'), '"a;b"');
+  eq(C.csvCell('di "Mario"'), '"di ""Mario"""');
+  eq(C.csvCell('=SOMMA(A1)'), "'=SOMMA(A1)");
+  const csv = C.toCSV({ equipment: [{ id: 'a', name: 'Mixer', category: 'audio' }],
+    loans: [L(1, '2027-01-01', '2027-01-02', ['a'])] }, '2027-01-01');
+  ok(csv.startsWith('﻿Richiedente;Dal;Al'));
+  ok(csv.includes('U1;01/01/2027;02/01/2027;In corso;;Mixer;audio;'));
+});
+test('uid genera id unici', () => { const s = new Set(Array.from({ length: 500 }, C.uid)); eq(s.size, 500); });
+
+// ── Unione dati ───────────────────────────────────────────────
+const D = (equipment, loans) => ({ version: 2, equipment, loans });
+const E = (id, name = 'Oggetto ' + id) => ({ id, name, category: 'Generico', archived: false });
+test('mergeData: aggiunte su entrambi i lati vengono unite', () => {
+  const base = D([E('a')], []);
+  const local = D([E('a')], [L('1', '2027-01-01', '2027-01-02', ['a'])]);
+  const remote = D([E('a'), E('b')], [L('2', '2027-01-03', '2027-01-04', ['b'])]);
+  const { data, conflicts } = C.mergeData(base, local, remote);
+  eq(data.equipment.map(e => e.id), ['a', 'b']);
+  eq(data.loans.map(l => l.id).sort(), ['1', '2']);
+  eq(conflicts, 0);
+});
+test('mergeData: una cancellazione su un lato vince se l\'altro non ha modificato', () => {
+  const l1 = L('1', '2027-01-01', '2027-01-02', ['a']), l2 = L('2', '2027-01-05', '2027-01-06', ['a']);
+  const base = D([E('a')], [l1, l2]);
+  const { data } = C.mergeData(base, D([E('a')], [l1]), D([E('a')], [l1, l2]));  // eliminato qui
+  eq(data.loans.map(l => l.id), ['1']);
+  const r2 = C.mergeData(base, D([E('a')], [l1, l2]), D([E('a')], [l2]));        // eliminato là
+  eq(r2.data.loans.map(l => l.id), ['2']);
+});
+test('mergeData: modifica da un lato solo → vince la modifica', () => {
+  const l1 = L('1', '2027-01-01', '2027-01-02', ['a']);
+  const base = D([E('a')], [l1]);
+  const changed = { ...l1, end: '2027-01-09' };
+  eq(C.mergeData(base, D([E('a')], [l1]), D([E('a')], [changed])).data.loans[0].end, '2027-01-09');
+  eq(C.mergeData(base, D([E('a')], [changed]), D([E('a')], [l1])).data.loans[0].end, '2027-01-09');
+});
+test('mergeData: modifiche diverse sullo stesso prestito → vince il locale e si conta il conflitto', () => {
+  const l1 = L('1', '2027-01-01', '2027-01-02', ['a']);
+  const r = C.mergeData(D([E('a')], [l1]), D([E('a')], [{ ...l1, user: 'Qui' }]), D([E('a')], [{ ...l1, user: 'Là' }]));
+  eq(r.data.loans[0].user, 'Qui'); eq(r.conflicts, 1);
+});
+test('mergeData senza base (primo collegamento) = unione di tutto', () => {
+  const r = C.mergeData(null, D([E('a')], [L('1', '2027-01-01', '2027-01-02', ['a'])]), D([E('b')], [L('2', '2027-01-01', '2027-01-02', ['b'])]));
+  eq(r.data.loans.length, 2); eq(r.data.equipment.length, 2);
+});
+test('mergeData: oggetto cancellato là ma usato da un prestito nuovo qui → torna come archiviato', () => {
+  const base = D([E('a'), E('b')], []);
+  const r = C.mergeData(base, D([E('a'), E('b')], [L('1', '2027-01-01', '2027-01-02', ['b'])]), D([E('a')], []));
+  ok(r.data.equipment.some(e => e.id === 'b'), 'oggetto perso');
+});
+test('base64 UTF-8 andata e ritorno', () => {
+  const s = 'Attività àèìòù “ok” 📷 ' + 'x'.repeat(70000);
+  eq(C.b64decode(C.b64encode(s)), s);
+});
+test('deviceLabel', () => {
+  eq(C.deviceLabel('Mozilla/5.0 (iPhone; CPU iPhone OS 19_0 like Mac OS X) AppleWebKit/605.1.15 Version/19.0 Mobile/15E148 Safari/604.1'), 'iPhone');
+  eq(C.deviceLabel('Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:146.0) Gecko/20100101 Firefox/146.0'), 'Firefox');
+});
+
+// ── Client GitHub (fetch simulato) ────────────────────────────
+function fakeGitHub() {
+  const repo = { file: null, n: 0, staleOnce: null, failNext: null, calls: [] };
+  repo.fetch = async (url, opts) => {
+    repo.calls.push(opts.method + ' ' + url);
+    const json = (status, body) => ({ ok: status < 300, status, headers: { get: () => null }, json: async () => body });
+    if (repo.failNext) { const f = repo.failNext; repo.failNext = null; if (f === 'offline') throw new TypeError('Failed to fetch'); return json(f, {}); }
+    if (!opts.headers.Authorization.startsWith('Bearer ')) return json(401, {});
+    if (!url.includes('/contents/')) return json(200, { private: true, permissions: { push: true } });
+    if (opts.method === 'GET') {
+      const f = repo.staleOnce ?? repo.file; repo.staleOnce = null;
+      return f ? json(200, { sha: f.sha, content: f.content }) : json(404, {});
+    }
+    const body = JSON.parse(opts.body);
+    if ((repo.file?.sha ?? undefined) !== body.sha) return json(repo.file && !body.sha ? 422 : 409, {});
+    repo.file = { sha: 'sha' + (++repo.n), content: body.content };
+    return json(200, { content: { sha: repo.file.sha } });
+  };
+  repo.data = () => repo.file && JSON.parse(C.b64decode(repo.file.content));
+  return repo;
+}
+function device(gh, initial = D([], [])) {
+  const dev = { data: structuredClone(initial), statuses: [], saved: 0 };
+  dev.client = C.createGitHubClient({ owner: 'me', repo: 'dati', token: 't', fetchImpl: gh.fetch });
+  dev.engine = C.createSyncEngine({
+    client: dev.client, state: { sha: null, base: null, dirty: false }, saveState: () => dev.saved++,
+    getData: () => dev.data, applyRemote: d => { dev.data = d; }, onStatus: s => dev.statuses.push(s), debounceMs: 5,
+  });
+  dev.edit = fn => { fn(dev.data); dev.engine.markDirty(); };
+  return dev;
+}
+test('client: URL e intestazioni corrette, 404 = file assente', async () => {
+  const gh = fakeGitHub();
+  const c = C.createGitHubClient({ owner: 'me', repo: 'dati', token: 'tok', fetchImpl: gh.fetch });
+  eq(await c.read(), null);
+  eq(gh.calls[0], 'GET https://api.github.com/repos/me/dati/contents/prestiti.json');
+  const sha = await c.write('{"x":1}', null, 'm');
+  eq(await c.read(), { sha, text: '{"x":1}' });
+});
+test('client: errori classificati (offline, token, conflitto)', async () => {
+  const gh = fakeGitHub();
+  const c = C.createGitHubClient({ owner: 'me', repo: 'dati', token: 'tok', fetchImpl: gh.fetch });
+  for (const [f, kind] of [['offline', 'offline'], [401, 'auth'], [403, 'forbidden'], [409, 'conflict'], [500, 'http']]) {
+    gh.failNext = f;
+    let err; try { await c.write('x', null, 'm'); } catch (e) { err = e; }
+    eq(err?.kind, kind, String(f));
+  }
+});
+
+// ── Motore di sincronizzazione ────────────────────────────────
+test('sync: primo salvataggio crea il file su GitHub', async () => {
+  const gh = fakeGitHub();
+  const pc = device(gh, D([E('a')], [L('1', '2027-01-01', '2027-01-02', ['a'])]));
+  pc.engine.markDirty();
+  await pc.engine.syncNow();
+  eq(gh.data().loans.length, 1);
+  eq(pc.statuses.at(-1), 'ok');
+  ok(!pc.engine.state.dirty);
+});
+test('sync: PC e iPhone modificano offline, poi convergono agli stessi dati', async () => {
+  const gh = fakeGitHub();
+  const pc = device(gh, D([E('a'), E('b')], []));
+  pc.engine.markDirty(); await pc.engine.syncNow();
+  const phone = device(gh); await phone.engine.syncNow();
+  eq(phone.data.equipment.length, 2, 'il telefono scarica i dati');
+  pc.edit(d => d.loans.push(L('pc', '2027-01-01', '2027-01-02', ['a'])));
+  phone.edit(d => d.loans.push(L('ip', '2027-01-03', '2027-01-04', ['b'])));
+  await pc.engine.syncNow();
+  await phone.engine.syncNow();   // conflitto di sha → rilegge, unisce, salva
+  await pc.engine.syncNow();
+  eq(pc.data, phone.data);
+  eq(gh.data(), pc.data);
+  eq(pc.data.loans.map(l => l.id).sort(), ['ip', 'pc']);
+});
+test('sync: una cancellazione si propaga all\'altro dispositivo', async () => {
+  const gh = fakeGitHub();
+  const pc = device(gh, D([E('a')], [L('1', '2027-01-01', '2027-01-02', ['a']), L('2', '2027-01-05', '2027-01-06', ['a'])]));
+  pc.engine.markDirty(); await pc.engine.syncNow();
+  const phone = device(gh); await phone.engine.syncNow();
+  phone.edit(d => { d.loans = d.loans.filter(l => l.id !== '1'); });
+  await phone.engine.syncNow();
+  await pc.engine.syncNow();
+  eq(pc.data.loans.map(l => l.id), ['2']);
+});
+test('sync: modifica fatta mentre il salvataggio è in corso non va persa', async () => {
+  const gh = fakeGitHub();
+  const pc = device(gh, D([E('a')], []));
+  const origWrite = pc.client.write;
+  let injected = false;
+  pc.client.write = async (...a) => {
+    if (!injected) { injected = true; pc.edit(d => d.loans.push(L('late', '2027-01-01', '2027-01-01', ['a']))); }
+    return origWrite(...a);
+  };
+  pc.engine.markDirty();
+  await pc.engine.syncNow();
+  await new Promise(r => setTimeout(r, 30)); // lascia partire il salvataggio programmato
+  await pc.engine.syncNow();
+  eq(gh.data().loans.map(l => l.id), ['late']);
+  ok(!pc.engine.state.dirty);
+});
+test('sync: una lettura non ancora aggiornata (sha vecchio) non annulla le modifiche', async () => {
+  const gh = fakeGitHub();
+  const pc = device(gh, D([E('a')], []));
+  pc.engine.markDirty(); await pc.engine.syncNow();
+  const old = gh.file;
+  pc.edit(d => d.loans.push(L('1', '2027-01-01', '2027-01-01', ['a'])));
+  await pc.engine.syncNow();
+  gh.staleOnce = old;          // GitHub restituisce ancora la versione precedente
+  await pc.engine.syncNow();
+  eq(pc.data.loans.length, 1);
+  eq(gh.data().loans.length, 1);
+});
+test('sync: offline → stato "offline", i dati restano da inviare, poi partono', async () => {
+  const gh = fakeGitHub();
+  const pc = device(gh, D([E('a')], []));
+  pc.engine.markDirty();
+  gh.failNext = 'offline';
+  await pc.engine.syncNow();
+  eq(pc.statuses.at(-1), 'offline');
+  ok(pc.engine.state.dirty);
+  await pc.engine.syncNow();
+  eq(pc.statuses.at(-1), 'ok');
+  eq(gh.data().equipment.length, 1);
+});
+
+// ── Report ────────────────────────────────────────────────────
+for (const [name, fn] of queue) {
+  try { await fn(); results.push([name, null]); } catch (e) { results.push([name, e]); }
+}
+const failed = results.filter(r => r[1]);
+document.getElementById('summary').textContent = failed.length ? `${failed.length} test falliti su ${results.length}` : `Tutti i ${results.length} test passati`;
+document.getElementById('summary').className = failed.length ? 'ko' : 'ok';
+for (const [name, err] of results) {
+  const li = document.createElement('li');
+  li.className = err ? 'ko' : 'ok';
+  li.textContent = (err ? '✗ ' : '✓ ') + name;
+  if (err) { const pre = document.createElement('pre'); pre.textContent = err.message; li.append(pre); }
+  document.getElementById('out').append(li);
+}
+window.__TEST_RESULT__ = { total: results.length, failed: failed.map(([n, e]) => n + ': ' + e.message) };
+</script>
+</body>
+</html>

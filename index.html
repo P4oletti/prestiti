@@ -1,0 +1,1549 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="description" content="Gestione prestiti attrezzatura: inventario, calendario e richiedenti. File unico, funziona offline.">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src https://api.github.com; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
+<meta name="theme-color" content="#2D4A3E">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Prestiti">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<title>Gestione Prestiti Attrezzatura</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%232D4A3E'/%3E%3Crect x='6' y='10' width='20' height='4' rx='2' fill='%23A8C4B8'/%3E%3Crect x='6' y='18' width='13' height='4' rx='2' fill='%23F5F2EC'/%3E%3C/svg%3E">
+<style>
+/* ── Design tokens (chiaro / scuro automatico) ─────────────────────────── */
+:root{
+  color-scheme:light dark;
+  --bg:light-dark(#F5F2EC,#14171A);
+  --surface:light-dark(#FDFBF7,#1C2024);
+  --surface-2:light-dark(#F0ECE4,#23282D);
+  --border:light-dark(#D8D2C5,#353C43);
+  --text:light-dark(#1A1714,#E9E6E0);
+  --muted:light-dark(#6E665C,#9AA39F);
+  --accent:light-dark(#2D4A3E,#7FB5A4);
+  --accent-strong:#2D4A3E;
+  --accent-soft:light-dark(#E3EEE9,#20332C);
+  --sel:light-dark(#C8DDD6,#2C4A40);
+  --danger:light-dark(#8B2E2E,#F08A8A);
+  --danger-soft:light-dark(#F5E8E8,#3A2222);
+  --warn:light-dark(#8A5A00,#F2C060);
+  --warn-soft:light-dark(#FBF1DC,#3A2F17);
+  --radius:6px;
+  --font-ui:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+  --font-mono:ui-monospace,"Cascadia Code","SF Mono",Menlo,Consolas,monospace;
+  --lane-h:22px;
+}
+*,*::before,*::after{box-sizing:border-box}
+html,body{margin:0}
+body{font:14px/1.4 var(--font-ui);background:var(--bg);color:var(--text);min-height:100dvh}
+button,input,select{font:inherit;color:inherit}
+h1,h2,h3{margin:0;line-height:1.15}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+[hidden]{display:none!important}
+.visually-hidden{position:absolute!important;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+
+/* ── Header ───────────────────────────────────────────────────────────── */
+.app-header{background:var(--accent-strong);color:#F5F2EC;padding:max(14px,env(safe-area-inset-top)) max(24px,env(safe-area-inset-right)) 14px max(24px,env(safe-area-inset-left));display:flex;flex-wrap:wrap;align-items:center;gap:12px 20px}
+.brand h1{font-size:19px;font-weight:800;letter-spacing:-.3px}
+.brand p{margin:2px 0 0;font-size:12px;color:#A8C4B8}
+.header-tools{margin-left:auto;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.search{background:rgb(255 255 255 / .12);border:1px solid rgb(255 255 255 / .25);color:#fff;border-radius:var(--radius);padding:7px 10px;min-width:220px}
+.search::placeholder{color:#C9DCD4}
+.app-header .btn{background:rgb(255 255 255 / .1);color:#F5F2EC;border-color:rgb(255 255 255 / .3)}
+.app-header .btn:hover{background:rgb(255 255 255 / .2)}
+.app-header .btn.primary{background:#F5F2EC;color:#2D4A3E;border-color:#F5F2EC}
+.backup-hint{font-size:12px;color:#C9DCD4}
+.sync-btn .dot{width:9px;height:9px;border-radius:50%;background:#C9DCD4;flex-shrink:0}
+.sync-btn[data-state=ok] .dot{background:#6FD39B}
+.sync-btn[data-state=syncing] .dot,.sync-btn[data-state=pending] .dot{background:#FFD58A}
+.sync-btn[data-state=syncing] .dot{animation:pulse 1s infinite alternate}
+.sync-btn[data-state=offline] .dot{background:transparent;box-shadow:inset 0 0 0 1.5px #C9DCD4}
+.sync-btn[data-state=error] .dot{background:#FF8A8A}
+@keyframes pulse{to{opacity:.3}}
+.steps{margin:0 0 14px;padding-left:20px;font-size:13px;color:var(--muted)}
+.steps li{margin-bottom:4px}
+#sync-info{display:grid;gap:6px;font-size:13px;color:var(--muted)}
+a{color:var(--accent)}
+.backup-hint.stale{color:#FFD58A;font-weight:600}
+
+/* ── Buttons ──────────────────────────────────────────────────────────── */
+.btn{display:inline-flex;align-items:center;gap:6px;font-weight:600;font-size:13px;padding:6px 12px;border-radius:var(--radius);border:1px solid var(--border);background:var(--surface);cursor:pointer;transition:background .15s,transform .08s}
+.btn:hover{background:var(--surface-2)}
+.btn:active{transform:scale(.97)}
+.btn.primary{background:var(--accent-strong);border-color:var(--accent-strong);color:#F5F2EC}
+.btn.primary:hover{filter:brightness(1.12)}
+.btn.danger{color:var(--danger);border-color:currentColor;background:transparent}
+.btn.danger:hover{background:var(--danger-soft)}
+.btn.sm{padding:3px 8px;font-size:12px}
+.icon-btn{border:none;background:none;cursor:pointer;width:28px;height:28px;border-radius:var(--radius);display:inline-grid;place-items:center;font-size:17px;line-height:1;color:var(--muted)}
+.icon-btn:hover{background:var(--surface-2);color:var(--text)}
+.icon-btn.danger:hover{background:var(--danger-soft);color:var(--danger)}
+
+/* ── Layout ───────────────────────────────────────────────────────────── */
+.layout{display:grid;grid-template-columns:300px minmax(0,1fr);min-height:calc(100dvh - 64px)}
+.sidebar{background:var(--surface);border-right:1px solid var(--border);padding:18px;overflow-y:auto}
+.main{padding:20px 24px;min-width:0}
+@media (max-width:900px){
+  .layout{grid-template-columns:1fr}
+  .sidebar{order:2;border-right:none;border-top:1px solid var(--border)}
+  .main{padding:14px}
+  .search{min-width:0;flex:1 1 100%}
+  .header-tools{margin-left:0;width:100%}
+}
+
+.section-title{display:flex;justify-content:space-between;align-items:baseline;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:1.2px;color:var(--muted);margin:18px 0 10px;padding-bottom:6px;border-bottom:1px solid var(--border)}
+.section-title:first-child{margin-top:0}
+.section-title .count{font-family:var(--font-mono);letter-spacing:0}
+.empty{color:var(--muted);font-size:13px;text-align:center;padding:10px 0}
+
+/* ── Inventario ───────────────────────────────────────────────────────── */
+.equip-form{display:grid;gap:8px}
+.field{background:var(--bg);border:1px solid var(--border);border-radius:var(--radius);padding:7px 10px;width:100%;outline:none}
+.field:focus{border-color:var(--accent)}
+.equip-list,.loan-list{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+.equip-item{display:flex;gap:8px;align-items:center;background:var(--bg);border:1px solid var(--border);border-radius:var(--radius);padding:7px 6px 7px 10px}
+.equip-item .info{flex:1;min-width:0}
+.equip-name{font-weight:600;overflow-wrap:anywhere}
+.equip-meta{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:3px;font-size:12px;color:var(--muted)}
+.state-dot{width:8px;height:8px;border-radius:50%;background:#4CAF7A;flex-shrink:0}
+.state-dot.out{background:#D98A2B}
+.tag{--h:150;display:inline-block;font-size:11px;font-weight:600;padding:1px 7px;border-radius:20px;background:light-dark(oklch(93% .045 var(--h)),oklch(34% .06 var(--h)));color:light-dark(oklch(36% .09 var(--h)),oklch(92% .04 var(--h)));overflow-wrap:anywhere}
+details.archived{margin-top:10px;font-size:13px}
+details.archived summary{cursor:pointer;color:var(--muted)}
+details.archived .equip-item{opacity:.75;margin-top:6px}
+
+/* ── Prestiti in sidebar ──────────────────────────────────────────────── */
+.loan-card{width:100%;text-align:left;display:block;background:var(--bg);border:1px solid var(--border);border-left:4px solid light-dark(oklch(60% .1 var(--h)),oklch(70% .1 var(--h)));border-radius:var(--radius);padding:7px 10px;cursor:pointer}
+.loan-card:hover{background:var(--surface-2)}
+.loan-card .who{font-weight:600}
+.loan-card .when{font-size:12px;color:var(--muted);font-family:var(--font-mono)}
+.loan-card .tags{display:flex;flex-wrap:wrap;gap:3px;margin-top:5px}
+.loan-card.overdue{border-color:var(--danger);background:var(--danger-soft)}
+.loan-card.overdue .when{color:var(--danger);font-weight:600}
+.dim-out{display:none!important}
+
+/* ── Statistiche ──────────────────────────────────────────────────────── */
+.stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-bottom:18px}
+@media (max-width:600px){.stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.stat{background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:10px 14px}
+.stat .label{font-size:11px;text-transform:uppercase;letter-spacing:1px;color:var(--muted);font-weight:700}
+.stat .value{font-size:26px;font-weight:800;font-variant-numeric:tabular-nums}
+.stat.alert .value{color:var(--danger)}
+
+/* ── Calendario ───────────────────────────────────────────────────────── */
+.cal-nav{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;margin-bottom:12px}
+.cal-nav h2{font-size:22px;font-weight:800;letter-spacing:-.4px;text-transform:capitalize}
+.cal-nav .group{display:flex;gap:6px;align-items:center}
+.hint{font-size:12px;color:var(--muted);border:1px dashed var(--border);border-radius:var(--radius);padding:4px 9px}
+@media (max-width:600px){.hint{display:none}.bar .i{display:none}.bar{padding:0 5px;font-size:11px}.day{padding:4px}}
+
+.calendar{background:var(--surface);border:1px solid var(--border);border-radius:10px;overflow:hidden;user-select:none;-webkit-user-select:none}
+.cal-head{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));background:var(--accent-strong)}
+.cal-head div{padding:9px 4px;text-align:center;font-weight:700;font-size:11px;text-transform:uppercase;letter-spacing:1px;color:#A8C4B8}
+.week{
+  display:grid;grid-template-columns:repeat(7,minmax(0,1fr));
+  grid-template-rows:28px repeat(var(--lanes,1),var(--lane-h)) minmax(20px,1fr);
+  min-height:112px;border-top:1px solid var(--border);
+  touch-action:pan-y;
+}
+.week:first-child{border-top:none}
+.day{grid-row:1 / -1;border-right:1px solid var(--border);padding:5px 7px;display:flex;flex-direction:column;justify-content:space-between;cursor:pointer;transition:background .08s;min-width:0}
+.day:nth-child(7){border-right:none}
+.day:hover{background:var(--accent-soft)}
+.day.weekend{background:light-dark(#F7F4EE,#191D21)}
+.day.other{color:var(--muted);background:var(--bg)}
+.day.other .num{opacity:.55}
+.day.today .num{background:var(--accent-strong);color:#F5F2EC;border-radius:20px;padding:0 7px}
+.day.sel{background:var(--sel)!important;box-shadow:inset 0 0 0 2px var(--accent)}
+.day.sel-start{box-shadow:inset 0 0 0 3px var(--accent)}
+.num{align-self:flex-start;font-weight:700;font-size:13px;font-variant-numeric:tabular-nums}
+.more{font-size:11px;color:var(--muted);font-weight:600}
+
+.bar{
+  --h:150;position:relative;z-index:1;
+  margin:2px 4px;padding:0 8px;min-width:0;
+  display:flex;align-items:center;gap:4px;
+  border:none;border-radius:8px;cursor:pointer;text-align:left;
+  font-size:11.5px;line-height:1;white-space:nowrap;overflow:hidden;
+  background:light-dark(oklch(91% .055 var(--h)),oklch(36% .07 var(--h)));
+  color:light-dark(oklch(32% .1 var(--h)),oklch(94% .04 var(--h)));
+}
+.bar:hover{filter:brightness(.96) saturate(1.2)}
+.bar .u{font-weight:700;flex-shrink:0}
+.bar .i{overflow:hidden;text-overflow:ellipsis;opacity:.85}
+.bar.cont-l{margin-left:0;border-top-left-radius:0;border-bottom-left-radius:0}
+.bar.cont-r{margin-right:0;border-top-right-radius:0;border-bottom-right-radius:0}
+.bar.st-returned{opacity:.45;text-decoration:line-through}
+.bar.st-overdue{box-shadow:inset 0 0 0 1.5px var(--danger)}
+.bar.st-overdue .u::before{content:"⚠ "}
+.bar.dim{opacity:.15}
+
+/* ── Dialog ───────────────────────────────────────────────────────────── */
+dialog{background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:12px;padding:0;width:min(560px,96vw);max-height:92dvh}
+dialog::backdrop{background:rgb(20 18 16 / .55)}
+.dlg-body{padding:20px 22px;overflow-y:auto;max-height:calc(92dvh - 70px)}
+.dlg-title{font-size:18px;font-weight:800;margin-bottom:4px}
+.dlg-sub{color:var(--muted);font-size:13px;margin-bottom:14px}
+.status-pill{display:inline-block;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.6px;padding:2px 8px;border-radius:20px;background:var(--surface-2);margin-left:6px;vertical-align:middle}
+.status-pill.overdue{background:var(--danger-soft);color:var(--danger)}
+.status-pill.returned{background:var(--accent-soft);color:var(--accent)}
+.form-row{display:grid;gap:4px;margin-bottom:12px}
+.form-row label,.label-sm{font-size:11px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.8px}
+.dates{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.items{border:1px solid var(--border);border-radius:8px;overflow:hidden;margin:4px 0 12px}
+.item-row{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr) 28px;gap:6px;align-items:center;padding:7px 8px;border-bottom:1px solid var(--border)}
+.item-row.conflict{background:var(--warn-soft)}
+.items-foot{padding:7px 8px}
+.items-foot .btn{width:100%;justify-content:center}
+.notice{border-radius:8px;padding:9px 12px;font-size:13px;margin-bottom:12px}
+.notice.warn{background:var(--warn-soft);color:var(--warn);border:1px solid currentColor}
+.notice.info{background:var(--surface-2);color:var(--muted)}
+.notice ul{margin:4px 0 0;padding-left:18px}
+.period-list{display:grid;gap:6px}
+.dlg-actions{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;padding:12px 22px;border-top:1px solid var(--border);background:var(--surface-2)}
+.dlg-actions .left{margin-right:auto;display:flex;gap:8px}
+
+/* ── Toast ────────────────────────────────────────────────────────────── */
+#toasts{position:fixed;bottom:16px;left:50%;translate:-50% 0;display:grid;gap:8px;z-index:50;width:max-content;max-width:94vw}
+.toast{display:flex;align-items:center;gap:14px;background:#1E2A26;color:#F5F2EC;border-radius:8px;padding:10px 14px;box-shadow:0 6px 24px rgb(0 0 0 / .25);animation:pop .18s ease-out}
+.toast.error{background:#6E1F1F}
+.toast button{background:none;border:1px solid #A8C4B8;color:#A8C4B8;border-radius:var(--radius);padding:3px 10px;cursor:pointer;font-weight:700}
+@keyframes pop{from{opacity:0;translate:0 8px}}
+
+/* ── Stampa ───────────────────────────────────────────────────────────── */
+@media print{
+  .header-tools,.sidebar,.cal-nav .group,.hint,#toasts{display:none!important}
+  .layout{grid-template-columns:1fr}
+  body,.calendar{background:#fff;color:#000}
+  .bar{print-color-adjust:exact;-webkit-print-color-adjust:exact}
+}
+</style>
+</head>
+<body>
+<noscript><p style="padding:20px">Questa app richiede JavaScript attivo.</p></noscript>
+
+<header class="app-header">
+  <div class="brand">
+    <h1>Prestiti attrezzatura</h1>
+    <p>inventario · calendario · richiedenti</p>
+  </div>
+  <div class="header-tools">
+    <input type="search" class="search" id="search" placeholder="Cerca persona o oggetto…" aria-label="Filtra per persona o oggetto" autocomplete="off">
+    <button type="button" class="btn primary" id="btn-new">+ Nuovo prestito</button>
+    <button type="button" class="btn" id="btn-export" title="Scarica un file di backup con tutti i dati">Backup</button>
+    <button type="button" class="btn" id="btn-csv" title="Esporta l'elenco prestiti per Excel">CSV</button>
+    <button type="button" class="btn" id="btn-import" title="Ripristina da un file di backup">Ripristina…</button>
+    <input type="file" id="import-file" accept="application/json,.json" hidden>
+    <button type="button" class="btn sync-btn" id="btn-sync" data-state="off"><span class="dot" aria-hidden="true"></span><span class="label">Solo locale</span></button>
+    <span class="backup-hint" id="backup-hint"></span>
+  </div>
+</header>
+
+<div class="layout">
+  <aside class="sidebar" aria-label="Inventario e prestiti">
+    <h2 class="section-title">Aggiungi attrezzatura</h2>
+    <form class="equip-form" id="equip-form" autocomplete="off">
+      <input class="field" name="equipName" placeholder="Nome attrezzatura…" required maxlength="80" aria-label="Nome attrezzatura">
+      <input class="field" name="equipCategory" placeholder="Categoria (es. audio, video…)" maxlength="40" list="categories" aria-label="Categoria">
+      <datalist id="categories"></datalist>
+      <button class="btn primary" type="submit">+ Aggiungi</button>
+    </form>
+
+    <h2 class="section-title">Inventario <span class="count" id="equip-count">0</span></h2>
+    <ul class="equip-list" id="equip-list"></ul>
+    <div id="archived-wrap"></div>
+
+    <h2 class="section-title">In ritardo <span class="count" id="overdue-count">0</span></h2>
+    <ul class="loan-list" id="overdue-list"></ul>
+    <h2 class="section-title">In corso <span class="count" id="active-count">0</span></h2>
+    <ul class="loan-list" id="active-list"></ul>
+    <h2 class="section-title">In arrivo <span class="count" id="upcoming-count">0</span></h2>
+    <ul class="loan-list" id="upcoming-list"></ul>
+  </aside>
+
+  <main class="main">
+    <section class="stats" aria-label="Riepilogo">
+      <div class="stat"><div class="label">Attrezzature</div><div class="value" id="stat-equip">0</div></div>
+      <div class="stat"><div class="label">In corso</div><div class="value" id="stat-active">0</div></div>
+      <div class="stat" id="stat-overdue-box"><div class="label">In ritardo</div><div class="value" id="stat-overdue">0</div></div>
+      <div class="stat"><div class="label">Nel mese</div><div class="value" id="stat-month">0</div></div>
+    </section>
+
+    <div class="cal-nav">
+      <h2 id="cal-title" aria-live="polite"></h2>
+      <div class="group">
+        <span class="hint">trascina sui giorni per selezionare un periodo</span>
+        <button type="button" class="btn" id="btn-prev" aria-label="Mese precedente">←</button>
+        <button type="button" class="btn" id="btn-today">Oggi</button>
+        <button type="button" class="btn" id="btn-next" aria-label="Mese successivo">→</button>
+      </div>
+    </div>
+
+    <div class="calendar" role="grid" aria-labelledby="cal-title">
+      <div class="cal-head" role="row">
+        <div role="columnheader">Lun</div><div role="columnheader">Mar</div><div role="columnheader">Mer</div>
+        <div role="columnheader">Gio</div><div role="columnheader">Ven</div><div role="columnheader">Sab</div>
+        <div role="columnheader">Dom</div>
+      </div>
+      <div id="cal-weeks"></div>
+    </div>
+  </main>
+</div>
+
+<dialog id="loan-dialog" aria-labelledby="dlg-title">
+  <form id="loan-form" novalidate>
+    <div class="dlg-body">
+      <h2 class="dlg-title" id="dlg-title">Nuovo prestito</h2>
+      <div class="dlg-sub" id="dlg-sub"></div>
+
+      <div class="form-row">
+        <label for="loan-user">Richiedente</label>
+        <input class="field" id="loan-user" list="users" required maxlength="80" placeholder="Es. Mario Rossi" autocomplete="off">
+        <datalist id="users"></datalist>
+      </div>
+      <div class="dates form-row">
+        <div class="form-row" style="margin:0"><label for="loan-start">Dal</label><input class="field" type="date" id="loan-start" required min="2000-01-01" max="2999-12-31"></div>
+        <div class="form-row" style="margin:0"><label for="loan-end">Al</label><input class="field" type="date" id="loan-end" required min="2000-01-01" max="2999-12-31"></div>
+      </div>
+
+      <div class="label-sm">Oggetti</div>
+      <div class="items">
+        <div id="items"></div>
+        <div class="items-foot"><button type="button" class="btn sm" id="btn-add-item">+ Aggiungi oggetto</button></div>
+      </div>
+      <div id="dlg-notice"></div>
+
+      <h3 class="section-title">Altri prestiti nel periodo <span class="count" id="period-count">0</span></h3>
+      <ul class="loan-list period-list" id="period-list"></ul>
+    </div>
+    <div class="dlg-actions">
+      <div class="left">
+        <button type="button" class="btn danger" id="btn-delete" hidden>Elimina</button>
+        <button type="button" class="btn" id="btn-return" hidden>Segna come reso</button>
+      </div>
+      <button type="button" class="btn" id="btn-cancel">Annulla</button>
+      <button type="submit" class="btn primary" id="btn-save">Salva</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="sync-dialog" aria-labelledby="sync-title">
+  <form id="sync-form" novalidate autocomplete="off">
+    <div class="dlg-body">
+      <h2 class="dlg-title" id="sync-title">Sincronizzazione con GitHub</h2>
+      <p class="dlg-sub">I dati vengono salvati nel file <code>prestiti.json</code> di un tuo repository <strong>privato</strong>: li ritrovi uguali su ogni dispositivo collegato, con la cronologia di ogni modifica.</p>
+      <ol class="steps">
+        <li>Crea un token su <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">github.com → Fine-grained token</a>.</li>
+        <li><em>Repository access</em>: <strong>Only select repositories</strong> → solo il repository dei dati.</li>
+        <li><em>Permissions → Contents</em>: <strong>Read and write</strong>. Nient'altro.</li>
+        <li>Copia il token e incollalo qui sotto (va fatto una volta su ogni dispositivo).</li>
+      </ol>
+      <div class="dates">
+        <div class="form-row"><label for="sync-owner">Utente GitHub</label><input class="field" id="sync-owner" name="owner" required autocapitalize="off" spellcheck="false"></div>
+        <div class="form-row"><label for="sync-repo">Repository dei dati</label><input class="field" id="sync-repo" name="repo" required autocapitalize="off" spellcheck="false"></div>
+      </div>
+      <div class="form-row"><label for="sync-token">Token di accesso</label><input class="field" id="sync-token" name="token" type="password" autocapitalize="off" spellcheck="false"></div>
+      <div id="sync-notice"></div>
+      <div id="sync-info"></div>
+    </div>
+    <div class="dlg-actions">
+      <div class="left"><button type="button" class="btn danger" id="btn-sync-disconnect" hidden>Scollega</button></div>
+      <button type="button" class="btn" id="btn-sync-close">Chiudi</button>
+      <button type="button" class="btn" id="btn-sync-now" hidden>Sincronizza ora</button>
+      <button type="submit" class="btn primary" id="btn-sync-connect">Collega</button>
+    </div>
+  </form>
+</dialog>
+
+<div id="toasts" aria-live="polite"></div>
+
+<script type="module">
+'use strict';
+
+// #region core — logica pura, senza DOM (testata da tests.html)
+const SCHEMA_VERSION = 2;
+const MAX_LANES = 4;
+const DAY_MS = 86_400_000;
+
+const pad = n => String(n).padStart(2, '0');
+
+/** Data ISO 'YYYY-MM-DD' da anno, mese (0-11, anche fuori range) e giorno. Gestisce i cambi d'anno. */
+function isoFromParts(y, m, d) {
+  const t = new Date(Date.UTC(y, m, d));
+  return `${t.getUTCFullYear()}-${pad(t.getUTCMonth() + 1)}-${pad(t.getUTCDate())}`;
+}
+function parseISO(s) {
+  const [y, m, d] = s.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d));
+}
+function isValidISO(s) {
+  if (typeof s !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+  const [y, m, d] = s.split('-').map(Number);
+  return y >= 1000 && isoFromParts(y, m - 1, d) === s;
+}
+function addDays(s, n) {
+  const t = parseISO(s);
+  t.setUTCDate(t.getUTCDate() + n);
+  return isoFromParts(t.getUTCFullYear(), t.getUTCMonth(), t.getUTCDate());
+}
+const daysBetween = (a, b) => Math.round((parseISO(b) - parseISO(a)) / DAY_MS);
+const weekdayMon0 = s => (parseISO(s).getUTCDay() + 6) % 7;
+const todayISO = (now = new Date()) => isoFromParts(now.getFullYear(), now.getMonth(), now.getDate());
+function fmtDate(s) { if (!s) return ''; const [y, m, d] = s.split('-'); return `${d}/${m}/${y}`; }
+function fmtDateShort(s) { if (!s) return ''; const [y, m, d] = s.split('-'); return `${d}/${m}/${y.slice(2)}`; }
+
+/** Giorni visibili nella vista mensile, da lunedì a domenica. */
+function monthGrid(year, month) {
+  const first = isoFromParts(year, month, 1);
+  const last = isoFromParts(year, month + 1, 0);
+  const start = addDays(first, -weekdayMon0(first));
+  const end = addDays(last, 6 - weekdayMon0(last));
+  const days = [];
+  for (let d = start; d <= end; d = addDays(d, 1)) days.push(d);
+  return { first, last, start, end, days };
+}
+
+function uid() {
+  return globalThis.crypto?.randomUUID?.() ?? Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+}
+
+/** Tonalità stabile (OKLCH) per un id: non cambia quando si aggiungono o tolgono altri elementi. */
+const HUES = [150, 265, 330, 220, 290, 25, 70, 195, 0, 110, 245, 45];
+function hueFor(id) {
+  let h = 2166136261;
+  for (const ch of String(id)) { h ^= ch.codePointAt(0); h = Math.imul(h, 16777619); }
+  return HUES[(h >>> 0) % HUES.length];
+}
+
+/** Fine effettiva: se l'attrezzatura è stata resa prima, conta la data di reso. */
+function effectiveEnd(l) {
+  if (!l.returnedAt || l.returnedAt >= l.end) return l.end;
+  return l.returnedAt < l.start ? l.start : l.returnedAt;
+}
+function loanStatus(l, today) {
+  if (l.returnedAt) return 'returned';
+  if (l.end < today) return 'overdue';
+  if (l.start > today) return 'upcoming';
+  return 'active';
+}
+const STATUS_LABEL = { active: 'In corso', overdue: 'In ritardo', upcoming: 'Programmato', returned: 'Reso' };
+
+/**
+ * Porta qualsiasi versione dei dati (v0 un record per oggetto, v1 senza versione, v2) al formato attuale.
+ * Valida e ripulisce tutto: date impossibili scartate, id duplicati rigenerati, oggetti orfani conservati come archiviati.
+ */
+function migrate(raw, { today } = {}) {
+  // Prima della v2 non esisteva lo stato "reso": i prestiti già scaduti vengono considerati resi alla data di fine,
+  // altrimenti dopo l'aggiornamento comparirebbero tutti "in ritardo".
+  const legacy = raw && typeof raw === 'object' && raw.version == null;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('Formato non riconosciuto');
+  if (Number(raw.version) > SCHEMA_VERSION) throw new Error("Il file è stato creato da una versione più recente dell'app");
+  const str = v => (v == null ? '' : String(v)).trim();
+
+  const equipment = [];
+  const seenEq = new Set();
+  for (const e of Array.isArray(raw.equipment) ? raw.equipment : []) {
+    if (!e || typeof e !== 'object') continue;
+    const id = str(e.id) || uid();
+    if (seenEq.has(id)) continue;
+    seenEq.add(id);
+    equipment.push({ id, name: str(e.name) || 'Senza nome', category: str(e.category) || 'Generico', archived: !!e.archived });
+  }
+
+  // v0: un record per oggetto → raggruppa per richiedente + periodo
+  const groups = new Map();
+  const candidates = [];
+  for (const l of Array.isArray(raw.loans) ? raw.loans : []) {
+    if (!l || typeof l !== 'object') continue;
+    if (Array.isArray(l.items)) { candidates.push(l); continue; }
+    const key = [l.user, l.start, l.end].join('|');
+    if (!groups.has(key)) {
+      const g = { id: l.id, user: l.user, start: l.start, end: l.end, items: [] };
+      groups.set(key, g);
+      candidates.push(g);
+    }
+    groups.get(key).items.push({ equipId: l.equipId, note: l.notes ?? l.note ?? '' });
+  }
+
+  const loans = [];
+  const seenLoan = new Set();
+  for (const l of candidates) {
+    let start = str(l.start), end = str(l.end);
+    if (!isValidISO(start) || !isValidISO(end)) continue;
+    if (end < start) [start, end] = [end, start];
+    const items = [];
+    const seenItem = new Set();
+    for (const i of Array.isArray(l.items) ? l.items : []) {
+      const equipId = str(i?.equipId);
+      if (!equipId || seenItem.has(equipId)) continue;
+      seenItem.add(equipId);
+      items.push({ equipId, note: str(i.note) });
+    }
+    if (!items.length) continue;
+    let id = str(l.id) || uid();
+    if (seenLoan.has(id)) id = uid();
+    seenLoan.add(id);
+    let returnedAt = isValidISO(l.returnedAt) ? l.returnedAt : null;
+    if (legacy && today && !returnedAt && end < today) returnedAt = end;
+    loans.push({ id, user: str(l.user) || 'Sconosciuto', start, end, items, returnedAt });
+  }
+
+  for (const l of loans) for (const i of l.items) {
+    if (!seenEq.has(i.equipId)) {
+      seenEq.add(i.equipId);
+      equipment.push({ id: i.equipId, name: 'Attrezzatura rimossa', category: 'Generico', archived: true });
+    }
+  }
+  return { version: SCHEMA_VERSION, equipment, loans };
+}
+
+/** Assegna a ogni prestito visibile una corsia verticale, uguale per tutta la sua durata. */
+function layoutLanes(loans, from, to) {
+  const vis = loans
+    .filter(l => l.start <= to && l.end >= from)
+    .map(l => ({ loan: l, start: l.start < from ? from : l.start, end: l.end > to ? to : l.end }));
+  vis.sort((a, b) =>
+    a.start !== b.start ? (a.start < b.start ? -1 : 1)
+    : a.end !== b.end ? (a.end > b.end ? -1 : 1)
+    : a.loan.id < b.loan.id ? -1 : a.loan.id > b.loan.id ? 1 : 0);
+  const laneEnds = [];
+  for (const v of vis) {
+    let lane = laneEnds.findIndex(e => e < v.start);
+    if (lane === -1) { lane = laneEnds.length; laneEnds.push(v.end); } else laneEnds[lane] = v.end;
+    v.lane = lane;
+  }
+  return vis;
+}
+
+/** Oggetti della bozza già fuori (e non resi) in date sovrapposte. */
+function findConflicts(loans, draft) {
+  const wanted = new Set(draft.items.map(i => i.equipId));
+  const out = [];
+  for (const l of loans) {
+    if (l.id === draft.id) continue;
+    if (l.start > draft.end || effectiveEnd(l) < draft.start) continue;
+    for (const i of l.items) if (wanted.has(i.equipId)) out.push({ loan: l, equipId: i.equipId });
+  }
+  return out;
+}
+
+function matchesFilter(loan, q, equipById) {
+  if (!q) return true;
+  const hay = [loan.user, ...loan.items.flatMap(i => {
+    const e = equipById.get(i.equipId);
+    return [e?.name, e?.category, i.note];
+  })].join(' ').toLowerCase();
+  return q.toLowerCase().split(/\s+/).filter(Boolean).every(w => hay.includes(w));
+}
+
+function csvCell(v) {
+  let s = String(v ?? '');
+  if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; // evita formule eseguite da Excel
+  return /[";\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+}
+/** CSV con separatore ';' e BOM: si apre bene in Excel italiano. */
+function toCSV(data, today) {
+  const byId = new Map(data.equipment.map(e => [e.id, e]));
+  const rows = [['Richiedente', 'Dal', 'Al', 'Stato', 'Reso il', 'Attrezzatura', 'Categoria', 'Nota']];
+  const loans = [...data.loans].sort((a, b) => a.start.localeCompare(b.start) || a.user.localeCompare(b.user));
+  for (const l of loans) for (const i of l.items) {
+    const e = byId.get(i.equipId);
+    rows.push([l.user, fmtDate(l.start), fmtDate(l.end), STATUS_LABEL[loanStatus(l, today)], fmtDate(l.returnedAt), e?.name ?? '?', e?.category ?? '', i.note]);
+  }
+  return '﻿' + rows.map(r => r.map(csvCell).join(';')).join('\r\n');
+}
+const sameData = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+/**
+ * Unione a tre vie per id: base = ultima versione sincronizzata, local = questo dispositivo, remote = GitHub.
+ * Se cambia un solo lato vince quel lato (anche le cancellazioni); se cambiano entrambi in modo diverso vince il locale.
+ */
+function mergeCollections(base, local, remote) {
+  const B = new Map(base.map(x => [x.id, x]));
+  const L = new Map(local.map(x => [x.id, x]));
+  const R = new Map(remote.map(x => [x.id, x]));
+  const ids = [...new Set([...remote.map(x => x.id), ...local.map(x => x.id)])];
+  const items = [];
+  let conflicts = 0;
+  for (const id of ids) {
+    const b = B.get(id), l = L.get(id), r = R.get(id);
+    if (l && r) {
+      if (sameData(l, r) || (b && sameData(b, l))) items.push(r);
+      else if (b && sameData(b, r)) items.push(l);
+      else { items.push(l); if (b) conflicts++; }
+    } else if (l) { // assente in remoto
+      if (!b) items.push(l);                       // nuovo qui
+      else if (!sameData(b, l)) { items.push(l); conflicts++; } // cancellato là, modificato qui
+    } else if (r) { // assente in locale
+      if (!b) items.push(r);                       // nuovo là
+      else if (!sameData(b, r)) { items.push(r); conflicts++; } // cancellato qui, modificato là
+    }
+  }
+  return { items, conflicts };
+}
+function mergeData(base, local, remote) {
+  base ??= { equipment: [], loans: [] };
+  const eq = mergeCollections(base.equipment, local.equipment, remote.equipment);
+  const lo = mergeCollections(base.loans, local.loans, remote.loans);
+  // ogni oggetto usato in un prestito deve esistere: migrate() ricrea quelli mancanti come archiviati
+  const data = migrate({ version: SCHEMA_VERSION, equipment: eq.items, loans: lo.items });
+  return { data, conflicts: eq.conflicts + lo.conflicts };
+}
+
+function b64encode(str) {
+  const bytes = new TextEncoder().encode(str);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+function b64decode(b64) {
+  const bin = atob(String(b64).replace(/\s/g, ''));
+  return new TextDecoder().decode(Uint8Array.from(bin, c => c.charCodeAt(0)));
+}
+function deviceLabel(ua = '') {
+  if (/iPhone/.test(ua)) return 'iPhone';
+  if (/iPad/.test(ua)) return 'iPad';
+  if (/Android/.test(ua)) return 'Android';
+  if (/Firefox\//.test(ua)) return 'Firefox';
+  if (/Edg\//.test(ua)) return 'Edge';
+  if (/Chrome\//.test(ua)) return 'Chrome';
+  if (/Safari\//.test(ua)) return 'Safari';
+  return 'browser';
+}
+// #endregion core
+
+// #region sync — client GitHub e motore di sincronizzazione (testati da tests.html con un GitHub simulato)
+class SyncError extends Error {
+  constructor(kind, message, status) { super(message); this.kind = kind; this.status = status; }
+}
+
+/** Legge e scrive un file in un repository tramite l'API "contents" di GitHub. */
+function createGitHubClient({ owner, repo, path = 'prestiti.json', token, fetchImpl = (...a) => fetch(...a) }) {
+  const base = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;
+  const fileUrl = `${base}/contents/${path.split('/').map(encodeURIComponent).join('/')}`;
+  const headers = { Accept: 'application/vnd.github+json', Authorization: `Bearer ${token}`, 'X-GitHub-Api-Version': '2022-11-28' };
+
+  async function call(method, url, body) {
+    let res;
+    try {
+      res = await fetchImpl(url, {
+        method, cache: 'no-store',
+        headers: body ? { ...headers, 'Content-Type': 'application/json' } : headers,
+        body: body ? JSON.stringify(body) : undefined,
+      });
+    } catch { throw new SyncError('offline', 'Rete non raggiungibile'); }
+    if (res.ok) return res.json();
+    const s = res.status;
+    const kind = s === 401 ? 'auth'
+      : s === 403 || s === 429 ? (res.headers?.get?.('x-ratelimit-remaining') === '0' || s === 429 ? 'ratelimit' : 'forbidden')
+      : s === 404 ? 'notfound'
+      : s === 409 || s === 422 ? 'conflict'
+      : 'http';
+    throw new SyncError(kind, `GitHub ha risposto ${s}`, s);
+  }
+
+  return {
+    repoUrl: `https://github.com/${owner}/${repo}`,
+    historyUrl: `https://github.com/${owner}/${repo}/commits/HEAD/${path}`,
+    checkRepo: () => call('GET', base),
+    async read() {
+      try {
+        const j = await call('GET', fileUrl);
+        return { sha: j.sha, text: b64decode(j.content) };
+      } catch (e) {
+        if (e.kind === 'notfound') return null; // il file non esiste ancora
+        throw e;
+      }
+    },
+    async write(text, sha, message) {
+      const j = await call('PUT', fileUrl, { message, content: b64encode(text), ...(sha ? { sha } : {}) });
+      return j.content.sha;
+    },
+  };
+}
+
+/**
+ * Sincronizzazione "local-first": l'app lavora sempre sui dati locali; il motore li unisce con GitHub.
+ * state = { sha, base, dirty, lastSync, seen } — sha/base = ultima versione remota conosciuta.
+ */
+function createSyncEngine({ client, state, saveState, getData, applyRemote, onStatus, device = 'browser', debounceMs = 1500 }) {
+  state.seen ??= [];
+  let timer = null, running = null, again = false, rev = 0;
+  const status = (s, err) => onStatus?.(s, err);
+  const remember = sha => { if (sha && !state.seen.includes(sha)) state.seen = [...state.seen, sha].slice(-30); };
+  remember(state.sha);
+
+  async function cycle() {
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const remote = await client.read();
+      let local = getData();
+      if (remote && remote.sha !== state.sha && !state.seen.includes(remote.sha)) {
+        // novità da un altro dispositivo → unione
+        const remoteData = migrate(JSON.parse(remote.text));
+        const { data: merged, conflicts } = mergeData(state.base, local, remoteData);
+        const changed = !sameData(merged, local);
+        state.sha = remote.sha;
+        state.base = remoteData;
+        remember(remote.sha);
+        state.dirty = !sameData(merged, remoteData);
+        saveState(state);
+        if (changed) applyRemote(merged, { conflicts });
+        local = merged;
+      } else if (!remote) {
+        state.sha = null;
+        state.dirty = true;
+      }
+      // (una lettura che restituisce uno sha già visto è una copia non ancora aggiornata: si ignora)
+      if (!state.dirty) return;
+      const snapshotRev = rev;
+      const snapshot = structuredClone(local);
+      try {
+        const newSha = await client.write(JSON.stringify(snapshot, null, 1) + '\n', state.sha, `Aggiornamento prestiti da ${device}`);
+        state.sha = newSha;
+        remember(newSha);
+        state.base = snapshot;
+        state.dirty = rev !== snapshotRev; // modifiche arrivate durante il salvataggio
+        saveState(state);
+        if (!state.dirty) return;
+      } catch (e) {
+        if (e.kind !== 'conflict') throw e; // qualcuno ha scritto nel frattempo: si rilegge e si riunisce
+      }
+    }
+    throw new SyncError('conflict', 'Troppi salvataggi contemporanei, riprovo più tardi');
+  }
+
+  function syncNow() {
+    if (running) { again = true; return running; }
+    clearTimeout(timer);
+    status('syncing');
+    running = (async () => {
+      try {
+        do { again = false; await cycle(); } while (again);
+        state.lastSync = new Date().toISOString();
+        saveState(state);
+        status(state.dirty ? 'pending' : 'ok');
+      } catch (e) {
+        status(e.kind === 'offline' ? 'offline' : 'error', e);
+      } finally { running = null; }
+    })();
+    return running;
+  }
+
+  return {
+    state,
+    syncNow,
+    markDirty() {
+      rev++;
+      state.dirty = true;
+      saveState(state);
+      status('pending');
+      clearTimeout(timer);
+      timer = setTimeout(syncNow, debounceMs);
+    },
+    stop() { clearTimeout(timer); },
+  };
+}
+// #endregion sync
+
+// ── DOM helpers ─────────────────────────────────────────────────────────
+const $ = s => document.querySelector(s);
+/** Crea elementi senza innerHTML: il testo dell'utente non viene mai interpretato come HTML. */
+function h(tag, props, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props ?? {})) {
+    if (v == null || v === false) continue;
+    if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else if (k === 'class') el.className = v;
+    else el.setAttribute(k, v === true ? '' : v);
+  }
+  for (const kid of kids.flat()) if (kid != null && kid !== false) el.append(kid);
+  return el;
+}
+const utcFmt = opts => new Intl.DateTimeFormat('it-IT', { timeZone: 'UTC', ...opts });
+const fmtLong = utcFmt({ weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+const fmtDayMonth = utcFmt({ day: 'numeric', month: 'long' });
+const fmtMonthTitle = utcFmt({ month: 'long', year: 'numeric' });
+
+// ── Stato ───────────────────────────────────────────────────────────────
+const STORAGE_KEY = 'prestiti-data';
+const META_KEY = 'prestiti-meta';
+let data = { version: SCHEMA_VERSION, equipment: [], loans: [] };
+const now = new Date();
+const view = { year: now.getFullYear(), month: now.getMonth(), filter: '', focusDate: todayISO() };
+let today = todayISO();
+
+const equipById = () => new Map(data.equipment.map(e => [e.id, e]));
+const itemNames = (loan, byId = equipById()) => loan.items.map(i => byId.get(i.equipId)?.name ?? '?').join(', ');
+
+// ── Persistenza ─────────────────────────────────────────────────────────
+const store = {
+  async load() {
+    let txt = null;
+    try { if (window.storage?.get) txt = (await window.storage.get(STORAGE_KEY))?.value ?? null; } catch {}
+    if (!txt) try { txt = localStorage.getItem(STORAGE_KEY); } catch {}
+    return txt;
+  },
+  save(obj) {
+    const txt = JSON.stringify(obj);
+    let ok = false;
+    try { localStorage.setItem(STORAGE_KEY, txt); ok = true; } catch {}
+    if (window.storage?.set) { ok = true; Promise.resolve(window.storage.set(STORAGE_KEY, txt)).catch(() => {}); }
+    return ok;
+  },
+  keepCopy(suffix, txt) { try { localStorage.setItem(`${STORAGE_KEY}-${suffix}`, txt); } catch {} },
+};
+function getMeta() { try { return JSON.parse(localStorage.getItem(META_KEY)) ?? {}; } catch { return {}; } }
+function setMeta(patch) { try { localStorage.setItem(META_KEY, JSON.stringify({ ...getMeta(), ...patch })); } catch {} }
+
+function persist() {
+  if (!store.save(data)) toast('Impossibile salvare nel browser: fai subito un backup.', { kind: 'error' });
+  sync?.markDirty();
+  // chiede al browser di non cancellare i dati in caso di poco spazio
+  navigator.storage?.persist?.().catch(() => {});
+}
+
+/** Ogni modifica passa da qui: salva, ridisegna e (se richiesto) offre "Annulla". */
+function commit(mutate, message) {
+  const before = structuredClone(data);
+  mutate(data);
+  persist();
+  render();
+  if (message) toast(message, { undo: () => { data = before; persist(); render(); } });
+}
+
+// ── Toast ───────────────────────────────────────────────────────────────
+function toast(msg, { undo, kind } = {}) {
+  const t = h('div', { class: 'toast' + (kind ? ' ' + kind : ''), role: kind === 'error' ? 'alert' : 'status' },
+    h('span', null, msg),
+    undo && h('button', { type: 'button', onclick: () => { undo(); t.remove(); } }, 'Annulla'));
+  $('#toasts').append(t);
+  setTimeout(() => t.remove(), undo ? 8000 : 4000);
+}
+
+// ── Render ──────────────────────────────────────────────────────────────
+function render() {
+  today = todayISO();
+  const byId = equipById();
+  renderCalendar(byId);
+  renderSidebar(byId);
+  renderStats();
+  renderBackupHint();
+}
+
+function renderStats() {
+  const statuses = data.loans.map(l => loanStatus(l, today));
+  const first = isoFromParts(view.year, view.month, 1), last = isoFromParts(view.year, view.month + 1, 0);
+  $('#stat-equip').textContent = data.equipment.filter(e => !e.archived).length;
+  $('#stat-active').textContent = statuses.filter(s => s === 'active').length;
+  const overdue = statuses.filter(s => s === 'overdue').length;
+  $('#stat-overdue').textContent = overdue;
+  $('#stat-overdue-box').classList.toggle('alert', overdue > 0);
+  $('#stat-month').textContent = data.loans.filter(l => l.start <= last && l.end >= first).length;
+}
+
+function renderBackupHint() {
+  const el = $('#backup-hint');
+  const last = getMeta().lastBackup;
+  if (sync || (!data.loans.length && !data.equipment.length)) { el.textContent = ''; return; }
+  const age = last ? daysBetween(last, today) : Infinity;
+  el.textContent = last ? `Ultimo backup: ${fmtDate(last)}` : 'Nessun backup ancora';
+  el.classList.toggle('stale', age > 14);
+  el.title = age > 14 ? 'I dati sono salvati solo in questo browser: scarica un backup.' : '';
+}
+
+function renderCalendar(byId) {
+  const g = monthGrid(view.year, view.month);
+  const title = fmtMonthTitle.format(parseISO(g.first));
+  $('#cal-title').textContent = title;
+  if (!g.days.includes(view.focusDate)) view.focusDate = g.days.includes(today) ? today : g.first;
+
+  const placed = layoutLanes(data.loans, g.start, g.end);
+  const q = view.filter.trim();
+  const monthPrefix = g.first.slice(0, 7);
+  const weeks = [];
+
+  for (let w = 0; w < g.days.length / 7; w++) {
+    const days = g.days.slice(w * 7, w * 7 + 7);
+    const wStart = days[0], wEnd = days[6];
+    const segs = placed.filter(p => p.start <= wEnd && p.end >= wStart);
+    const lanes = Math.max(1, Math.min(MAX_LANES, Math.max(0, ...segs.map(p => p.lane + 1))));
+    const week = h('div', { class: 'week', role: 'row', style: `--lanes:${lanes}` });
+
+    days.forEach((d, i) => {
+      const covering = segs.filter(p => p.start <= d && p.end >= d);
+      const hidden = covering.filter(p => p.lane >= MAX_LANES).length;
+      const cls = ['day'];
+      if (!d.startsWith(monthPrefix)) cls.push('other');
+      if (d === today) cls.push('today');
+      if (i >= 5) cls.push('weekend');
+      const label = fmtLong.format(parseISO(d)) + (covering.length ? `, ${covering.length} prestiti` : '');
+      week.append(h('div', {
+        class: cls.join(' '), role: 'gridcell', 'data-date': d, style: `grid-column:${i + 1}`,
+        tabindex: d === view.focusDate ? '0' : '-1', 'aria-label': label,
+      },
+        h('span', { class: 'num' }, String(Number(d.slice(8)))),
+        hidden > 0 && h('span', { class: 'more' }, `+${hidden} altri`)));
+    });
+
+    for (const p of segs) {
+      if (p.lane >= MAX_LANES) continue;
+      const s = p.start < wStart ? wStart : p.start;
+      const e = p.end > wEnd ? wEnd : p.end;
+      const { loan } = p;
+      const status = loanStatus(loan, today);
+      const names = itemNames(loan, byId);
+      const cls = ['bar', 'st-' + status];
+      if (s !== loan.start) cls.push('cont-l');
+      if (e !== loan.end) cls.push('cont-r');
+      if (q && !matchesFilter(loan, q, byId)) cls.push('dim');
+      week.append(h('button', {
+        type: 'button', class: cls.join(' '), 'data-loan': loan.id,
+        style: `grid-column:${weekdayMon0(s) + 1} / span ${daysBetween(s, e) + 1};grid-row:${p.lane + 2};--h:${hueFor(loan.id)}`,
+        title: `${loan.user} · ${names}\n${fmtDate(loan.start)} → ${fmtDate(loan.end)} · ${STATUS_LABEL[status]}`,
+        'aria-label': `${loan.user}: ${names}, dal ${fmtDate(loan.start)} al ${fmtDate(loan.end)}, ${STATUS_LABEL[status]}`,
+      }, h('span', { class: 'u' }, loan.user), h('span', { class: 'i' }, '· ' + names)));
+    }
+    weeks.push(week);
+  }
+  $('#cal-weeks').replaceChildren(...weeks);
+}
+
+function loanCard(loan, byId) {
+  const status = loanStatus(loan, today);
+  let when = `${fmtDate(loan.start)} → ${fmtDate(loan.end)}`;
+  if (status === 'overdue') when += ` · ${daysBetween(loan.end, today)} gg di ritardo`;
+  return h('li', { 'data-match': String(matchesFilter(loan, view.filter.trim(), byId)) },
+    h('button', { type: 'button', class: 'loan-card ' + status, style: `--h:${hueFor(loan.id)}`, 'data-loan': loan.id },
+      h('div', { class: 'who' }, loan.user),
+      h('div', { class: 'when' }, when),
+      h('div', { class: 'tags' }, loan.items.map(i => {
+        const e = byId.get(i.equipId);
+        return h('span', { class: 'tag', style: `--h:${hueFor(i.equipId)}` }, e?.name ?? '?');
+      }))));
+}
+
+function fillList(listSel, countSel, loans, byId, emptyText) {
+  const q = view.filter.trim();
+  const items = loans.map(l => loanCard(l, byId));
+  items.forEach(li => li.classList.toggle('dim-out', li.dataset.match === 'false'));
+  $(countSel).textContent = loans.length;
+  $(listSel).replaceChildren(...(items.length ? items : [h('li', { class: 'empty' }, emptyText)]));
+  if (q && items.length && items.every(li => li.dataset.match === 'false'))
+    $(listSel).append(h('li', { class: 'empty' }, 'Nessun risultato per il filtro.'));
+}
+
+function renderSidebar(byId) {
+  const q = view.filter.trim().toLowerCase();
+  const active = data.equipment.filter(e => !e.archived)
+    .sort((a, b) => a.category.localeCompare(b.category) || a.name.localeCompare(b.name));
+  const archived = data.equipment.filter(e => e.archived);
+
+  // chi ha ogni oggetto oggi
+  const outNow = new Map();
+  for (const l of data.loans) {
+    if (l.returnedAt || l.start > today) continue;
+    for (const i of l.items) outNow.set(i.equipId, l);
+  }
+
+  $('#equip-count').textContent = active.length;
+  const equipItem = (e, isArchived) => {
+    const holder = outNow.get(e.id);
+    const visible = !q || `${e.name} ${e.category}`.toLowerCase().includes(q);
+    return h('li', { class: 'equip-item' + (visible ? '' : ' dim-out') },
+      h('div', { class: 'info' },
+        h('div', { class: 'equip-name' }, e.name),
+        h('div', { class: 'equip-meta' },
+          h('span', { class: 'tag', style: `--h:${hueFor(e.category.toLowerCase())}` }, e.category),
+          !isArchived && h('span', { class: 'state-dot' + (holder ? ' out' : ''), 'aria-hidden': 'true' }),
+          !isArchived && (holder
+            ? `${holder.user} · ${holder.end < today ? 'in ritardo' : 'fino al ' + fmtDateShort(holder.end)}`
+            : 'disponibile'))),
+      isArchived
+        ? h('button', { type: 'button', class: 'btn sm', 'data-restore': e.id }, 'Ripristina')
+        : h('button', { type: 'button', class: 'icon-btn danger', 'data-remove': e.id, 'aria-label': `Rimuovi ${e.name}`, title: 'Rimuovi' }, '×'));
+  };
+  $('#equip-list').replaceChildren(...(active.length
+    ? active.map(e => equipItem(e, false))
+    : [h('li', { class: 'empty' }, 'Nessuna attrezzatura: aggiungila qui sopra.')]));
+  $('#archived-wrap').replaceChildren(archived.length
+    ? h('details', { class: 'archived' },
+        h('summary', null, `Archiviate (${archived.length})`),
+        h('ul', { class: 'equip-list' }, archived.map(e => equipItem(e, true))))
+    : '');
+
+  $('#categories').replaceChildren(...[...new Set(data.equipment.map(e => e.category))].sort().map(c => h('option', { value: c })));
+  $('#users').replaceChildren(...[...new Set(data.loans.map(l => l.user))].sort().map(u => h('option', { value: u })));
+
+  const by = s => data.loans.filter(l => loanStatus(l, today) === s);
+  fillList('#overdue-list', '#overdue-count', by('overdue').sort((a, b) => a.end.localeCompare(b.end)), byId, 'Nessun ritardo.');
+  fillList('#active-list', '#active-count', by('active').sort((a, b) => a.end.localeCompare(b.end)), byId, 'Nessun prestito in corso.');
+  fillList('#upcoming-list', '#upcoming-count', by('upcoming').sort((a, b) => a.start.localeCompare(b.start)), byId, 'Nessun prestito programmato.');
+}
+
+// ── Selezione giorni: mouse, penna e touch (Pointer Events) ─────────────
+let drag = null;
+function initCalendarInput() {
+  const weeks = $('#cal-weeks');
+
+  weeks.addEventListener('pointerdown', e => {
+    if (e.button !== 0 || e.target.closest('.bar')) return;
+    const day = e.target.closest('.day');
+    if (!day) return;
+    drag = { pointerId: e.pointerId, start: day.dataset.date, end: day.dataset.date };
+    if (e.pointerType === 'mouse') e.preventDefault();
+    paintSelection();
+  });
+  document.addEventListener('pointermove', e => {
+    if (!drag || e.pointerId !== drag.pointerId) return;
+    const day = document.elementFromPoint(e.clientX, e.clientY)?.closest('#cal-weeks .day');
+    if (day && day.dataset.date !== drag.end) { drag.end = day.dataset.date; paintSelection(); }
+  });
+  document.addEventListener('pointerup', e => {
+    if (!drag || e.pointerId !== drag.pointerId) return;
+    const [s, en] = [drag.start, drag.end].sort();
+    drag = null;
+    paintSelection();
+    openLoanDialog({ start: s, end: en });
+  });
+  document.addEventListener('pointercancel', () => { drag = null; paintSelection(); });
+
+  weeks.addEventListener('click', e => {
+    const bar = e.target.closest('.bar');
+    if (bar) openLoanById(bar.dataset.loan);
+  });
+
+  // tastiera: frecce per muoversi, Invio per aprire
+  weeks.addEventListener('keydown', e => {
+    const day = e.target.closest('.day');
+    if (!day) return;
+    const delta = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 }[e.key];
+    if (delta) {
+      e.preventDefault();
+      moveFocus(addDays(day.dataset.date, delta));
+    } else if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      openLoanDialog({ start: day.dataset.date, end: day.dataset.date });
+    }
+  });
+}
+function moveFocus(date) {
+  view.focusDate = date;
+  const [y, m] = date.split('-').map(Number);
+  if (!document.querySelector(`.day[data-date="${date}"]`) || y !== view.year || m - 1 !== view.month) {
+    view.year = y; view.month = m - 1;
+    render();
+  } else {
+    document.querySelectorAll('.day[tabindex="0"]').forEach(d => d.tabIndex = -1);
+  }
+  const el = document.querySelector(`.day[data-date="${date}"]`);
+  if (el) { el.tabIndex = 0; el.focus(); }
+}
+function paintSelection() {
+  const [s, en] = drag ? [drag.start, drag.end].sort() : [null, null];
+  for (const d of document.querySelectorAll('#cal-weeks .day')) {
+    const dt = d.dataset.date;
+    d.classList.toggle('sel', !!drag && dt >= s && dt <= en);
+    d.classList.toggle('sel-start', !!drag && dt === drag.start);
+  }
+}
+
+function changeMonth(delta) {
+  const t = new Date(Date.UTC(view.year, view.month + delta, 1));
+  view.year = t.getUTCFullYear();
+  view.month = t.getUTCMonth();
+  render();
+}
+
+// ── Dialog prestito ─────────────────────────────────────────────────────
+const dlg = $('#loan-dialog');
+let editingId = null;
+
+function openLoanById(id) {
+  const loan = data.loans.find(l => l.id === id);
+  if (loan) openLoanDialog({ loan });
+}
+
+function openLoanDialog({ loan = null, start, end }) {
+  editingId = loan?.id ?? null;
+  start = loan?.start ?? start ?? today;
+  end = loan?.end ?? end ?? start;
+  $('#loan-user').value = loan?.user ?? '';
+  $('#loan-start').value = start;
+  $('#loan-end').value = end;
+  $('#items').replaceChildren();
+  (loan?.items ?? [{ equipId: '', note: '' }]).forEach(addItemRow);
+
+  $('#btn-delete').hidden = !loan;
+  // si può segnare come reso solo un prestito già iniziato (o annullare un reso)
+  $('#btn-return').hidden = !loan || (!loan.returnedAt && loan.start > today);
+  $('#btn-return').textContent = loan?.returnedAt ? 'Annulla reso' : 'Segna come reso';
+  $('#btn-save').textContent = loan ? 'Salva modifiche' : 'Salva prestito';
+  for (const el of dlg.querySelectorAll('.field')) el.setCustomValidity('');
+
+  refreshDialog();
+  if (!dlg.open) dlg.showModal();
+  (loan ? $('#btn-save') : $('#loan-user')).focus();
+}
+
+function addItemRow(item = { equipId: '', note: '' }) {
+  const sel = h('select', { class: 'field item-equip', 'aria-label': 'Attrezzatura' },
+    h('option', { value: '' }, 'Seleziona…'),
+    data.equipment
+      .filter(e => !e.archived || e.id === item.equipId)
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .map(e => h('option', { value: e.id, 'data-name': `${e.name} (${e.category})` }, `${e.name} (${e.category})`)));
+  sel.value = item.equipId;
+  const note = h('input', { class: 'field item-note', type: 'text', placeholder: 'Note…', 'aria-label': 'Nota oggetto', maxlength: '200' });
+  note.value = item.note ?? '';
+  const row = h('div', { class: 'item-row' }, sel, note,
+    h('button', {
+      type: 'button', class: 'icon-btn danger', 'aria-label': 'Rimuovi oggetto', title: 'Rimuovi oggetto',
+      onclick: () => {
+        if ($('#items').children.length > 1) row.remove(); else { sel.value = ''; note.value = ''; }
+        refreshDialog();
+      },
+    }, '×'));
+  sel.addEventListener('change', refreshDialog);
+  $('#items').append(row);
+  return row;
+}
+
+function readDraft() {
+  const items = [];
+  const seen = new Map();
+  for (const row of $('#items').children) {
+    const equipId = row.querySelector('.item-equip').value;
+    const note = row.querySelector('.item-note').value.trim();
+    if (!equipId) continue;
+    if (seen.has(equipId)) { // stesso oggetto due volte: unisce le note
+      const prev = seen.get(equipId);
+      if (note) prev.note = [prev.note, note].filter(Boolean).join(' · ');
+      continue;
+    }
+    const it = { equipId, note };
+    seen.set(equipId, it);
+    items.push(it);
+  }
+  return {
+    id: editingId,
+    user: $('#loan-user').value.trim(),
+    start: $('#loan-start').value,
+    end: $('#loan-end').value,
+    items,
+  };
+}
+
+/** Aggiorna avvisi, disponibilità e lista "altri prestiti" in base a date e oggetti scelti. */
+function refreshDialog() {
+  const draft = readDraft();
+  const byId = equipById();
+  const loan = editingId && data.loans.find(l => l.id === editingId);
+  const datesOk = isValidISO(draft.start) && isValidISO(draft.end) && draft.start <= draft.end;
+
+  // titolo
+  if (loan) {
+    const st = loanStatus(loan, today);
+    $('#dlg-title').replaceChildren('Modifica prestito', h('span', { class: 'status-pill ' + st }, STATUS_LABEL[st]));
+  } else $('#dlg-title').textContent = 'Nuovo prestito';
+  let sub = '';
+  if (datesOk) sub = draft.start === draft.end
+    ? fmtLong.format(parseISO(draft.start))
+    : `${fmtDayMonth.format(parseISO(draft.start))} → ${fmtLong.format(parseISO(draft.end))} · ${daysBetween(draft.start, draft.end) + 1} giorni`;
+  if (loan?.returnedAt) sub += ` · reso il ${fmtDate(loan.returnedAt)}`;
+  $('#dlg-sub').textContent = sub;
+
+  // disponibilità nelle tendine
+  const busy = new Map();
+  if (datesOk) {
+    const all = { ...draft, items: data.equipment.map(e => ({ equipId: e.id })) };
+    for (const c of findConflicts(data.loans, all)) if (!busy.has(c.equipId)) busy.set(c.equipId, c.loan);
+  }
+  for (const row of $('#items').children) {
+    const sel = row.querySelector('.item-equip');
+    for (const opt of sel.options) {
+      if (!opt.value) continue;
+      const b = busy.get(opt.value);
+      opt.textContent = opt.dataset.name + (b ? ` — occupato (${b.user})` : '');
+    }
+    row.classList.toggle('conflict', busy.has(sel.value));
+  }
+
+  // avvisi
+  const notices = [];
+  if (!data.equipment.some(e => !e.archived))
+    notices.push(h('div', { class: 'notice info' }, "L'inventario è vuoto: aggiungi prima l'attrezzatura dalla colonna a sinistra."));
+  if (draft.start && draft.end && draft.start > draft.end)
+    notices.push(h('div', { class: 'notice warn' }, 'La data di fine precede quella di inizio.'));
+  const conflicts = datesOk ? findConflicts(data.loans, draft) : [];
+  if (conflicts.length)
+    notices.push(h('div', { class: 'notice warn', role: 'alert' }, 'Attenzione, già prestati in questo periodo:',
+      h('ul', null, conflicts.map(c => h('li', null,
+        `${byId.get(c.equipId)?.name ?? '?'} → ${c.loan.user} (${fmtDateShort(c.loan.start)}–${fmtDateShort(c.loan.end)})`)))));
+  $('#dlg-notice').replaceChildren(...notices);
+
+  // altri prestiti nel periodo
+  const others = datesOk
+    ? data.loans.filter(l => l.id !== editingId && l.start <= draft.end && l.end >= draft.start).sort((a, b) => a.start.localeCompare(b.start))
+    : [];
+  $('#period-count').textContent = others.length;
+  $('#period-list').replaceChildren(...(others.length
+    ? others.map(l => loanCard(l, byId))
+    : [h('li', { class: 'empty' }, 'Nessun altro prestito nel periodo.')]));
+}
+
+function saveLoan() {
+  const draft = readDraft();
+  const userEl = $('#loan-user'), startEl = $('#loan-start'), endEl = $('#loan-end');
+  userEl.setCustomValidity(draft.user ? '' : 'Inserisci il richiedente');
+  startEl.setCustomValidity(isValidISO(draft.start) ? '' : 'Data non valida');
+  endEl.setCustomValidity(!isValidISO(draft.end) ? 'Data non valida' : draft.end < draft.start ? "La fine non può precedere l'inizio" : '');
+  for (const el of [userEl, startEl, endEl]) if (!el.reportValidity()) return;
+  if (!draft.items.length) {
+    const sel = $('#items .item-equip');
+    sel.setCustomValidity('Scegli almeno un oggetto');
+    sel.reportValidity();
+    sel.addEventListener('change', () => sel.setCustomValidity(''), { once: true });
+    return;
+  }
+  const conflicts = findConflicts(data.loans, draft);
+  if (conflicts.length) {
+    const byId = equipById();
+    const lines = conflicts.map(c => `• ${byId.get(c.equipId)?.name ?? '?'} → ${c.loan.user}`).join('\n');
+    if (!confirm(`Questi oggetti risultano già prestati nel periodo:\n${lines}\n\nSalvare comunque?`)) return;
+  }
+  const isEdit = !!editingId;
+  commit(d => {
+    const existing = isEdit && d.loans.find(l => l.id === editingId);
+    if (existing) Object.assign(existing, { user: draft.user, start: draft.start, end: draft.end, items: draft.items });
+    else d.loans.push({ id: uid(), user: draft.user, start: draft.start, end: draft.end, items: draft.items, returnedAt: null });
+  }, isEdit ? 'Prestito aggiornato' : 'Prestito salvato');
+  dlg.close();
+}
+
+// ── Inventario ──────────────────────────────────────────────────────────
+function removeEquipment(id) {
+  const e = data.equipment.find(x => x.id === id);
+  if (!e) return;
+  const used = data.loans.some(l => l.items.some(i => i.equipId === id));
+  if (used) commit(d => { d.equipment.find(x => x.id === id).archived = true; }, `"${e.name}" archiviata: resta nello storico`);
+  else commit(d => { d.equipment = d.equipment.filter(x => x.id !== id); }, `"${e.name}" eliminata`);
+}
+
+// ── Backup / ripristino ─────────────────────────────────────────────────
+function download(name, text, type) {
+  const url = URL.createObjectURL(new Blob([text], { type }));
+  const a = h('a', { href: url, download: name });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
+function exportJSON() {
+  const payload = { app: 'gestione-prestiti', exportedAt: new Date().toISOString(), ...data };
+  download(`prestiti-backup-${today}.json`, JSON.stringify(payload, null, 2), 'application/json');
+  setMeta({ lastBackup: today });
+  renderBackupHint();
+  toast('Backup scaricato');
+}
+async function importJSON(file) {
+  let incoming;
+  try { incoming = migrate(JSON.parse(await file.text()), { today }); }
+  catch (err) { toast(`File non valido: ${err.message}`, { kind: 'error' }); return; }
+  const msg = `Sostituire i dati attuali (${data.equipment.length} attrezzature, ${data.loans.length} prestiti)\n`
+    + `con quelli del file (${incoming.equipment.length} attrezzature, ${incoming.loans.length} prestiti)?`;
+  if (!confirm(msg)) return;
+  commit(d => { d.equipment = incoming.equipment; d.loans = incoming.loans; }, 'Dati ripristinati dal file');
+}
+
+// ── Avvio ───────────────────────────────────────────────────────────────
+function wireEvents() {
+  $('#btn-prev').addEventListener('click', () => changeMonth(-1));
+  $('#btn-next').addEventListener('click', () => changeMonth(1));
+  $('#btn-today').addEventListener('click', () => {
+    const n = new Date();
+    view.year = n.getFullYear(); view.month = n.getMonth(); view.focusDate = todayISO();
+    render();
+  });
+  $('#btn-new').addEventListener('click', () => openLoanDialog({ start: today, end: today }));
+  $('#btn-export').addEventListener('click', exportJSON);
+  $('#btn-csv').addEventListener('click', () => download(`prestiti-${today}.csv`, toCSV(data, today), 'text/csv;charset=utf-8'));
+  $('#btn-import').addEventListener('click', () => $('#import-file').click());
+  $('#import-file').addEventListener('change', e => {
+    const f = e.target.files?.[0];
+    e.target.value = '';
+    if (f) importJSON(f);
+  });
+
+  let filterTimer;
+  $('#search').addEventListener('input', e => {
+    clearTimeout(filterTimer);
+    filterTimer = setTimeout(() => { view.filter = e.target.value; render(); }, 120);
+  });
+
+  $('#equip-form').addEventListener('submit', e => {
+    e.preventDefault();
+    const f = e.target;
+    const nameEl = f.elements.namedItem('equipName');
+    const name = nameEl.value.trim();
+    if (!name) { nameEl.reportValidity(); return; }
+    const category = f.elements.namedItem('equipCategory').value.trim() || 'Generico';
+    commit(d => { d.equipment.push({ id: uid(), name, category, archived: false }); });
+    f.reset();
+    nameEl.focus();
+  });
+
+  // delega eventi in sidebar
+  document.querySelector('.sidebar').addEventListener('click', e => {
+    const t = e.target.closest('[data-remove],[data-restore],[data-loan]');
+    if (!t) return;
+    if (t.dataset.remove) removeEquipment(t.dataset.remove);
+    else if (t.dataset.restore) commit(d => { d.equipment.find(x => x.id === t.dataset.restore).archived = false; });
+    else openLoanById(t.dataset.loan);
+  });
+
+  // dialog
+  $('#loan-form').addEventListener('submit', e => { e.preventDefault(); saveLoan(); });
+  $('#btn-cancel').addEventListener('click', () => dlg.close());
+  dlg.addEventListener('click', e => { if (e.target === dlg) dlg.close(); }); // click sullo sfondo
+  $('#btn-add-item').addEventListener('click', () => { addItemRow().querySelector('select').focus(); refreshDialog(); });
+  for (const id of ['#loan-start', '#loan-end']) $(id).addEventListener('change', e => { e.target.setCustomValidity(''); refreshDialog(); });
+  $('#loan-user').addEventListener('input', e => e.target.setCustomValidity(''));
+  $('#period-list').addEventListener('click', e => {
+    const t = e.target.closest('[data-loan]');
+    if (t) openLoanById(t.dataset.loan);
+  });
+  $('#btn-delete').addEventListener('click', () => {
+    const id = editingId;
+    const l = data.loans.find(x => x.id === id);
+    dlg.close();
+    if (l) commit(d => { d.loans = d.loans.filter(x => x.id !== id); }, `Prestito di ${l.user} eliminato`);
+  });
+  $('#btn-return').addEventListener('click', () => {
+    const id = editingId;
+    const l = data.loans.find(x => x.id === id);
+    dlg.close();
+    if (!l) return;
+    const returned = !l.returnedAt;
+    commit(d => { d.loans.find(x => x.id === id).returnedAt = returned ? today : null; },
+      returned ? `Prestito di ${l.user} segnato come reso` : 'Reso annullato');
+  });
+
+  // un'altra scheda ha modificato i dati
+  window.addEventListener('storage', e => {
+    if (e.key !== STORAGE_KEY || !e.newValue) return;
+    try { data = migrate(JSON.parse(e.newValue)); render(); toast("Dati aggiornati da un'altra scheda"); } catch {}
+  });
+  // cambio di giorno a pagina aperta (stati "in corso"/"in ritardo")
+  setInterval(() => { if (todayISO() !== today) render(); }, 60_000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && todayISO() !== today) render(); });
+
+  initCalendarInput();
+  wireSync();
+}
+
+// ── Sincronizzazione GitHub (interfaccia) ───────────────────────────────
+const APP_VERSION = '2.1.0';
+const SYNC_CFG_KEY = 'prestiti-sync';
+const SYNC_STATE_KEY = 'prestiti-sync-state';
+const SYNC_BASE_KEY = 'prestiti-sync-base';
+let sync = null;
+let syncStatus = { state: 'off', error: null };
+
+function loadSyncConfig() {
+  try { const c = JSON.parse(localStorage.getItem(SYNC_CFG_KEY)); return c?.owner && c?.repo && c?.token ? c : null; } catch { return null; }
+}
+function loadSyncState() {
+  let s = {};
+  try { s = JSON.parse(localStorage.getItem(SYNC_STATE_KEY)) ?? {}; } catch {}
+  let base = null;
+  try { const b = localStorage.getItem(SYNC_BASE_KEY); if (b) base = migrate(JSON.parse(b)); } catch {}
+  return { sha: s.sha ?? null, dirty: !!s.dirty, lastSync: s.lastSync ?? null, seen: Array.isArray(s.seen) ? s.seen : [], base };
+}
+function saveSyncState(st) {
+  try {
+    localStorage.setItem(SYNC_STATE_KEY, JSON.stringify({ sha: st.sha, dirty: st.dirty, lastSync: st.lastSync, seen: st.seen }));
+    localStorage.setItem(SYNC_BASE_KEY, JSON.stringify(st.base));
+  } catch {}
+}
+function clearSyncState() { for (const k of [SYNC_STATE_KEY, SYNC_BASE_KEY]) try { localStorage.removeItem(k); } catch {} }
+
+const SYNC_ERRORS = {
+  auth: 'Token non valido o scaduto: creane uno nuovo.',
+  forbidden: 'Il token non ha i permessi di scrittura sul repository (serve "Contents: Read and write").',
+  notfound: 'Repository non trovato: controlla il nome e che il token abbia accesso a quel repository.',
+  ratelimit: 'Troppe richieste a GitHub: riprovo tra qualche minuto.',
+  offline: 'Nessuna connessione: le modifiche restano qui e verranno inviate appena torna la rete.',
+  conflict: 'Salvataggi contemporanei da più dispositivi: riprovo a breve.',
+  http: 'GitHub non risponde correttamente, riprovo più tardi.',
+};
+const syncErrorText = err => SYNC_ERRORS[err?.kind] ?? (err?.message || 'Errore sconosciuto');
+
+function setSyncStatus(state, error = null) {
+  syncStatus = { state, error };
+  const labels = { off: 'Solo locale', ok: 'Sincronizzato', syncing: 'Sincronizzo…', pending: 'Da inviare', offline: 'Offline', error: 'Errore sync' };
+  const btn = $('#btn-sync');
+  btn.dataset.state = state;
+  btn.querySelector('.label').textContent = labels[state];
+  btn.title = state === 'error' || state === 'offline' ? syncErrorText(error)
+    : state === 'off' ? 'Dati salvati solo in questo browser: clicca per collegare GitHub'
+    : sync?.state.lastSync ? `Ultima sincronizzazione: ${new Date(sync.state.lastSync).toLocaleString('it-IT')}` : '';
+  if ($('#sync-dialog').open) renderSyncDialog();
+  renderBackupHint();
+}
+
+function startSync(cfg) {
+  sync?.stop();
+  const client = createGitHubClient({ owner: cfg.owner, repo: cfg.repo, path: cfg.path, token: cfg.token });
+  sync = createSyncEngine({
+    client,
+    state: loadSyncState(),
+    saveState: saveSyncState,
+    getData: () => data,
+    applyRemote(merged, { conflicts }) {
+      data = merged;
+      store.save(data);
+      render();
+      toast(conflicts
+        ? `Dati uniti con un altro dispositivo (${conflicts} modifiche in conflitto: tenuta la versione di questo dispositivo)`
+        : 'Dati aggiornati da un altro dispositivo');
+    },
+    onStatus: setSyncStatus,
+    device: deviceLabel(navigator.userAgent),
+  });
+  sync.client = client;
+  return sync.syncNow();
+}
+
+function renderSyncDialog() {
+  const cfg = loadSyncConfig();
+  const connected = !!(sync && cfg);
+  const f = $('#sync-form');
+  if (!f.dataset.touched) {
+    f.owner.value = cfg?.owner ?? (location.hostname.endsWith('.github.io') ? location.hostname.split('.')[0] : '');
+    f.repo.value = cfg?.repo ?? 'prestiti-dati';
+  }
+  f.token.placeholder = connected ? 'Salvato — lascia vuoto per non cambiarlo' : 'github_pat_…';
+  $('#btn-sync-disconnect').hidden = !connected;
+  $('#btn-sync-now').hidden = !connected;
+  $('#btn-sync-connect').textContent = connected ? 'Aggiorna collegamento' : 'Collega';
+
+  const info = [];
+  if (connected) {
+    const st = sync.state;
+    info.push(h('div', null, `Stato: ${$('#btn-sync .label').textContent}`
+      + (st.lastSync ? ` · ultima sincronizzazione ${new Date(st.lastSync).toLocaleString('it-IT')}` : '')));
+    if (syncStatus.error) info.push(h('div', { class: 'notice warn' }, syncErrorText(syncStatus.error)));
+    info.push(h('div', null,
+      h('a', { href: sync.client.historyUrl, target: '_blank', rel: 'noopener' }, 'Cronologia delle modifiche su GitHub'), ' · ',
+      h('a', { href: sync.client.repoUrl, target: '_blank', rel: 'noopener' }, 'Repository')));
+  } else {
+    info.push(h('div', null, 'Ora i dati sono salvati solo in questo browser.'));
+  }
+  info.push(h('div', null, `Versione app ${APP_VERSION}`));
+  $('#sync-info').replaceChildren(...info);
+}
+
+function openSyncDialog() {
+  delete $('#sync-form').dataset.touched;
+  $('#sync-form').token.value = '';
+  $('#sync-notice').replaceChildren();
+  renderSyncDialog();
+  $('#sync-dialog').showModal();
+}
+
+async function connectSync(e) {
+  e.preventDefault();
+  const f = $('#sync-form');
+  const notice = (msg, kind = 'warn') => $('#sync-notice').replaceChildren(h('div', { class: 'notice ' + kind, role: 'alert' }, msg));
+  const owner = f.owner.value.trim(), repo = f.repo.value.trim();
+  const old = loadSyncConfig();
+  const token = f.token.value.trim() || (old?.owner === owner && old?.repo === repo ? old.token : '');
+  if (!/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/.test(owner)) return notice('Nome utente GitHub non valido.');
+  if (!/^[A-Za-z0-9._-]{1,100}$/.test(repo)) return notice('Nome del repository non valido.');
+  if (!token) return notice('Incolla il token di accesso.');
+  const btn = $('#btn-sync-connect');
+  btn.disabled = true;
+  notice('Verifico l\'accesso al repository…', 'info');
+  try {
+    const client = createGitHubClient({ owner, repo, token });
+    const info = await client.checkRepo();
+    if (!info.private && !confirm(`Il repository "${owner}/${repo}" è PUBBLICO: chiunque potrebbe leggere i dati dei prestiti.\n\nCollegarlo comunque?`)) {
+      notice('Rendi privato il repository dalle sue impostazioni su GitHub, poi riprova.');
+      return;
+    }
+    if (info.permissions && info.permissions.push === false) return notice(SYNC_ERRORS.forbidden);
+  } catch (err) {
+    notice(syncErrorText(err));
+    return;
+  } finally { btn.disabled = false; }
+
+  if (!old || old.owner !== owner || old.repo !== repo) clearSyncState();
+  localStorage.setItem(SYNC_CFG_KEY, JSON.stringify({ owner, repo, token, path: 'prestiti.json' }));
+  f.token.value = '';
+  $('#sync-notice').replaceChildren();
+  await startSync(loadSyncConfig());
+  if (syncStatus.state === 'ok') toast('Sincronizzazione con GitHub attiva');
+}
+
+function disconnectSync() {
+  if (!confirm('Scollegare questo dispositivo da GitHub?\n\nI dati restano sia qui sia su GitHub; il token viene cancellato da questo browser.')) return;
+  sync?.stop();
+  sync = null;
+  try { localStorage.removeItem(SYNC_CFG_KEY); } catch {}
+  clearSyncState();
+  setSyncStatus('off');
+  toast('Dispositivo scollegato');
+}
+
+function wireSync() {
+  $('#btn-sync').addEventListener('click', openSyncDialog);
+  $('#sync-form').addEventListener('submit', connectSync);
+  $('#sync-form').addEventListener('input', () => { $('#sync-form').dataset.touched = '1'; });
+  $('#btn-sync-close').addEventListener('click', () => $('#sync-dialog').close());
+  $('#btn-sync-now').addEventListener('click', () => sync?.syncNow());
+  $('#btn-sync-disconnect').addEventListener('click', disconnectSync);
+  $('#sync-dialog').addEventListener('click', e => { if (e.target === $('#sync-dialog')) $('#sync-dialog').close(); });
+  // quando torni sull'app, torna la rete o ogni minuto: controlla se ci sono novità
+  const pull = () => { if (sync && !document.hidden) sync.syncNow(); };
+  document.addEventListener('visibilitychange', pull);
+  window.addEventListener('online', pull);
+  setInterval(pull, 60_000);
+}
+
+function registerServiceWorker() {
+  const local = ['localhost', '127.0.0.1'].includes(location.hostname);
+  if (!('serviceWorker' in navigator) || (location.protocol !== 'https:' && !local)) return;
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+}
+
+async function init() {
+  wireEvents();
+  const txt = await store.load();
+  if (txt) {
+    try {
+      const raw = JSON.parse(txt);
+      data = migrate(raw, { today });
+      if (raw.version !== SCHEMA_VERSION) {
+        store.keepCopy('pre-v2', txt); // copia del formato vecchio, per sicurezza
+        persist();
+      }
+    } catch (err) {
+      store.keepCopy('corrotto-' + Date.now(), txt);
+      toast('I dati salvati erano illeggibili: ne ho conservato una copia e sono ripartito vuoto.', { kind: 'error' });
+    }
+  }
+  render();
+  const cfg = loadSyncConfig();
+  if (cfg) startSync(cfg); else setSyncStatus('off');
+  registerServiceWorker();
+}
+init();
+</script>
+</body>
+</html>
